@@ -12,17 +12,13 @@ const menuEl = $('#menu');
 const menuLabel = $('#menu-label');
 
 const MODELS = [
-  ['claude-opus-5-5', 'Opus 5.5', 'Malin et polyvalent'],
-  ['claude-sonnet-5-5', 'Sonnet 5.5', 'Rapide et solide'],
-  ['claude-haiku-4-5', 'Haiku 4.5', 'Éclair, tâches simples'],
-  ['claude-fable-5-1', 'Fable 5.1', 'Le plus puissant ($$$)'],
+  ['claude-opus-5-5', 'Opus 5.5', 'model.opus'],
+  ['claude-sonnet-5-5', 'Sonnet 5.5', 'model.sonnet'],
+  ['claude-haiku-4-5', 'Haiku 4.5', 'model.haiku'],
+  ['claude-fable-5-1', 'Fable 5.1', 'model.fable'],
 ];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const MODES = [
-  ['default', 'Demander'],
-  ['acceptEdits', 'Éditions auto'],
-  ['bypassPermissions', 'Tout autoriser'],
-];
+const MODES = ['default', 'acceptEdits', 'bypassPermissions'];
 
 let settings = {};
 let busy = false;
@@ -154,7 +150,7 @@ canvas.addEventListener('pointerup', () => {
     if (pet.nausea >= 3) {
       pet.react('woozy', 1500 + pet.nausea * 300);
       life.bump('shakes');
-      if (pet.nausea >= 7 && Math.random() < 0.6) say(['Blurp… 🤢', 'Tout tourne…', 'Plus jamais ça 😵‍💫'][Math.floor(Math.random() * 3)], '', 2500);
+      if (pet.nausea >= 7 && Math.random() < 0.6) say(pick(t('shake')), '', 2500);
     }
     pet.nausea = 0;
   } else {
@@ -196,7 +192,7 @@ function showPrompt(show) {
   if (!show) return;
   closeMenu();
   if (openPanel && openPanel !== 'terminal') closePanel();
-  $('#prompt-meta').textContent = `${folderName(settings.cwd)} · ${modelName(settings.model)} · ${settings.effort}${busy ? ' · occupé, ça partira après' : ''}`;
+  $('#prompt-meta').textContent = `${folderName(settings.cwd)} · ${modelName(settings.model)} · ${settings.effort}${busy ? t('prompt.busy') : ''}`;
   setTimeout(() => promptInput.focus(), 0);
 }
 promptEl.addEventListener('submit', (e) => {
@@ -212,7 +208,7 @@ function submit(text) {
   pet.poke();
   if (busy) {
     queue.push(text);
-    say(`En file d'attente : ${text}`, 'info', 3000);
+    say(t('queued', { text }), 'info', 3000);
     return;
   }
   busy = true;
@@ -304,7 +300,7 @@ api.onEvent((ev) => {
       break;
 
     case 'session':
-      addLog('l-sys', '── nouvelle session ──');
+      addLog('l-sys', t('log.newSession'));
       break;
 
     case 'thinking-start':
@@ -318,8 +314,8 @@ api.onEvent((ev) => {
       extendLog(thinkLog, ev.delta);
       if (thinkEl) {
         thinkEl._full += ev.delta;
-        const t = clean(thinkEl._full).replace(/\s+/g, ' ').trim();
-        thinkEl.textContent = t.length > 170 ? '…' + t.slice(-170) : t;
+        const thought = clean(thinkEl._full).replace(/\s+/g, ' ').trim();
+        thinkEl.textContent = thought.length > 170 ? '…' + thought.slice(-170) : thought;
       }
       break;
     case 'thinking-end':
@@ -360,7 +356,7 @@ api.onEvent((ev) => {
       const el = toolEls.get(ev.id);
       if (el) {
         const r = el.querySelector('.res');
-        r.textContent = first || (ev.isError ? 'erreur' : 'ok');
+        r.textContent = first || (ev.isError ? t('tool.error') : 'ok');
         r.classList.toggle('err', ev.isError);
         dismiss(el, 3500);
         toolEls.delete(ev.id);
@@ -376,9 +372,9 @@ api.onEvent((ev) => {
          <code>${esc(ev.icon)} ${esc(ev.text)}</code>
          ${ev.reason ? `<div class="reason">${esc(ev.reason)}</div>` : ''}
          <div class="row">
-           <button class="btn" data-d="deny">Non</button>
-           <button class="btn" data-d="always">Toujours</button>
-           <button class="btn primary" data-d="allow">Oui</button>
+           <button class="btn" data-d="deny">${esc(t('perm.no'))}</button>
+           <button class="btn" data-d="always">${esc(t('perm.always'))}</button>
+           <button class="btn primary" data-d="allow">${esc(t('perm.yes'))}</button>
          </div>`,
       );
       el.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => api.permission(ev.id, b.dataset.d)));
@@ -386,14 +382,14 @@ api.onEvent((ev) => {
       break;
     }
     case 'permission-done':
-      addLog('l-sys', ev.decision === 'deny' ? '✗ refusé' : '✓ autorisé');
+      addLog('l-sys', t(ev.decision === 'deny' ? 'log.denied' : 'log.allowed'));
       permEls.get(ev.id)?.remove();
       permEls.delete(ev.id);
       break;
 
     case 'stopped':
-      addLog('l-sys', '■ Arrêté');
-      say('OK, j’arrête ✋', '', 2500);
+      addLog('l-sys', t('log.stopped'));
+      say(t('say.stopped'), '', 2500);
       break;
     case 'say':
       addLog('l-sys', ev.text);
@@ -403,7 +399,7 @@ api.onEvent((ev) => {
     case 'result': {
       const secs = (ev.durationMs / 1000).toFixed(1);
       const cost = ev.cost != null ? ` · $${ev.cost.toFixed(3)}` : '';
-      addLog(ev.ok ? 'l-sys' : 'l-err', `${ev.ok ? '✓' : '✗'} ${secs}s · ${ev.turns} tours${cost}`);
+      addLog(ev.ok ? 'l-sys' : 'l-err', `${ev.ok ? '✓' : '✗'} ${secs}s · ${t('log.turns', { n: ev.turns })}${cost}`);
       pet.react(ev.ok ? 'happy' : 'error', ev.ok ? 1100 : 1500);
       if (ev.ok) life.bump('tasks');
       if (!ev.ok && ev.text) say(ev.text, 'err', 9000);
@@ -423,16 +419,17 @@ api.onEvent((ev) => {
 
 // ---------------------------------------------------------------------------
 // Right-click tools
+// labels: menu.<id> in i18n.js
 const MENU = [
-  { id: 'folder', icon: 'folder', label: 'Dossier de travail' },
-  { id: 'brain', icon: 'brain', label: 'Modèle & effort' },
-  { id: 'settings', icon: 'gear', label: 'Réglages' },
-  { id: 'play', icon: 'play', label: 'Lancer le launcher', cls: 'play' },
-  { id: 'terminal', icon: 'terminal', label: 'Terminal' },
-  { id: 'inventory', icon: 'chest', label: 'Inventaire' },
-  { id: 'new', icon: 'sparkle', label: 'Nouvelle session' },
-  { id: 'stop', icon: 'stop', label: 'Stop', when: () => busy, danger: true },
-  { id: 'quit', icon: 'quit', label: 'Quitter', danger: true },
+  { id: 'folder', icon: 'folder' },
+  { id: 'brain', icon: 'brain' },
+  { id: 'settings', icon: 'gear' },
+  { id: 'play', icon: 'play', cls: 'play' },
+  { id: 'terminal', icon: 'terminal' },
+  { id: 'inventory', icon: 'chest' },
+  { id: 'new', icon: 'sparkle' },
+  { id: 'stop', icon: 'stop', when: () => busy, danger: true },
+  { id: 'quit', icon: 'quit', danger: true },
 ];
 
 function openMenu() {
@@ -456,7 +453,7 @@ function openMenu() {
     drawIcon(c, m.icon, 3);
     b.appendChild(c);
     b.addEventListener('mouseenter', () => {
-      menuLabel.textContent = m.label;
+      menuLabel.textContent = t(`menu.${m.id}`);
       menuLabel.classList.add('show');
     });
     b.addEventListener('mouseleave', () => menuLabel.classList.remove('show'));
@@ -490,7 +487,7 @@ async function runTool(id) {
       const dir = await api.pickFolder();
       if (dir) {
         settings = await api.setSettings({ cwd: dir });
-        say(`Je bosse maintenant dans ${folderName(dir)}`, '', 3500);
+        say(t('say.folder', { name: folderName(dir) }), '', 3500);
         pet.action = null;
         pet.react('happy', 1100);
       } else {
@@ -506,7 +503,7 @@ async function runTool(id) {
       break;
     case 'new':
       api.newSession();
-      say('Nouvelle session, page blanche !', '', 3000);
+      say(t('say.newSession'), '', 3000);
       pet.react('happy', 1100);
       break;
     case 'stop':
@@ -518,7 +515,7 @@ async function runTool(id) {
       const r = await api.runLauncher();
       if (r.ok) {
         pet.react('launch', 1300);
-        say("C'est parti !", '', 2500);
+        say(t('say.launch'), '', 2500);
       } else {
         pet.react('error', 1500);
         say(r.error, 'err', 6000);
@@ -579,6 +576,7 @@ function h3(text) {
 async function update(patch) {
   settings = await api.setSettings(patch);
   applySettings();
+  if (patch.language) say(t('hello'), '', 3500);
   if (openPanel) openPanelFn(openPanel, true);
 }
 
@@ -593,15 +591,22 @@ function openPanelFn(name, refresh = false) {
   if (!refresh && name === 'brain') pet.burst(['#F2A3B8', '#F4C142'], 6);
 
   if (name === 'settings') {
-    panelEl.append(panelHead('gear', 'Réglages'));
-    panelEl.append(h3('Permissions'), segs(MODES, settings.permissionMode, (v) => update({ permissionMode: v })));
+    panelEl.append(panelHead('gear', t('settings.title')));
+    panelEl.append(
+      h3(t('h.language')),
+      segs(I18N.LANGS, I18N.getLang(), (v) => update({ language: v })),
+    );
+    panelEl.append(
+      h3(t('h.permissions')),
+      segs(MODES.map((m) => [m, t(`mode.${m}`)]), settings.permissionMode, (v) => update({ permissionMode: v })),
+    );
     if (settings.permissionMode === 'bypassPermissions') {
       const n = document.createElement('div');
       n.className = 'note';
-      n.textContent = 'Attention : Clawd exécutera tout sans demander.';
+      n.textContent = t('note.bypass');
       panelEl.append(n);
     }
-    panelEl.append(h3('Dossier de travail'));
+    panelEl.append(h3(t('h.folder')));
     const p = document.createElement('div');
     p.className = 'path';
     p.textContent = settings.cwd;
@@ -609,21 +614,21 @@ function openPanelFn(name, refresh = false) {
     row.className = 'segs';
     const change = document.createElement('button');
     change.className = 'btn';
-    change.textContent = 'Changer';
+    change.textContent = t('btn.change');
     change.addEventListener('click', () => runTool('folder'));
     const open = document.createElement('button');
     open.className = 'btn';
-    open.textContent = "Ouvrir dans l'explorateur";
+    open.textContent = t('btn.openExplorer');
     open.addEventListener('click', () => api.openCwd());
     const sessions = document.createElement('button');
     sessions.className = 'btn';
-    sessions.textContent = 'Sessions';
+    sessions.textContent = t('btn.sessions');
     sessions.title = settings.sessionsDir;
     sessions.addEventListener('click', () => api.openSessions());
     row.append(change, open, sessions);
     panelEl.append(p, row);
 
-    panelEl.append(h3('Bouton play'));
+    panelEl.append(h3(t('h.play')));
     const lp = document.createElement('div');
     lp.className = 'path';
     lp.textContent = settings.launcher;
@@ -631,63 +636,63 @@ function openPanelFn(name, refresh = false) {
     lrow.className = 'segs';
     const lchange = document.createElement('button');
     lchange.className = 'btn';
-    lchange.textContent = 'Changer';
+    lchange.textContent = t('btn.change');
     lchange.addEventListener('click', async () => {
       const file = await api.pickLauncher();
       if (file) update({ launcher: file });
     });
     const lrun = document.createElement('button');
     lrun.className = 'btn primary';
-    lrun.textContent = 'Lancer';
+    lrun.textContent = t('btn.run');
     lrun.addEventListener('click', () => runTool('play'));
     lrow.append(lchange, lrun);
     panelEl.append(lp, lrow);
 
-    panelEl.append(h3('Comportement'));
+    panelEl.append(h3(t('h.behavior')));
     panelEl.append(
-      toggle('Toujours au premier plan', settings.alwaysOnTop, (v) => update({ alwaysOnTop: v })),
-      toggle('Se balader quand il ne fait rien', settings.wander, (v) => update({ wander: v })),
-      toggle('Bulles de pensée (terminal)', settings.showThoughts, (v) => update({ showThoughts: v })),
-      toggle('Petites animations au repos', settings.fidgets, (v) => update({ fidgets: v })),
-      toggle('Cascades (portail, fusée, trampoline, ballon)', settings.portals, (v) => update({ portals: v })),
+      toggle(t('t.onTop'), settings.alwaysOnTop, (v) => update({ alwaysOnTop: v })),
+      toggle(t('t.wander'), settings.wander, (v) => update({ wander: v })),
+      toggle(t('t.thoughts'), settings.showThoughts, (v) => update({ showThoughts: v })),
+      toggle(t('t.fidgets'), settings.fidgets, (v) => update({ fidgets: v })),
+      toggle(t('t.stunts'), settings.portals, (v) => update({ portals: v })),
     );
-    const FREQ_OPTS = [['souvent', 'Souvent'], ['normal', 'Normal'], ['rare', 'Rare'], ['tres-rare', 'Très rare']];
+    const FREQ_OPTS = ['souvent', 'normal', 'rare', 'tres-rare'].map((f) => [f, t(`freq.${f}`)]); // values stay as saved
     panelEl.append(
-      h3('Animations au repos'),
+      h3(t('h.idleAnims')),
       segs(FREQ_OPTS, settings.animFreq || 'normal', (v) => update({ animFreq: v })),
-      h3('Interactions (portails, sauts, fenêtres)'),
+      h3(t('h.interactions')),
       segs(FREQ_OPTS, settings.interFreq || 'normal', (v) => update({ interFreq: v })),
     );
     panelEl.append(
-      h3('Lancer une cascade maintenant'),
-      segs([['portal', 'Portail'], ['rocket', 'Fusée'], ['trampoline', 'Trampoline'], ['balloon', 'Ballon']], null, (v) => {
+      h3(t('h.stuntNow')),
+      segs(STUNTS.map((k) => [k, t(`stunt.${k}`)]), null, (v) => {
         closePanel();
         portalStunt(v);
       }),
     );
 
-    panelEl.append(h3('Sa vie sur ton PC'));
+    panelEl.append(h3(t('h.life')));
     panelEl.append(
-      toggle('Réagir à ce que je fais', settings.watch, (v) => update({ watch: v })),
-      toggle('Se poser sur mes fenêtres', settings.perch, (v) => update({ perch: v })),
-      toggle('S’habiller selon l’appli', settings.appOutfit, (v) => update({ appOutfit: v })),
-      toggle('Se cacher quand je suis en plein écran', settings.hideFullscreen, (v) => update({ hideFullscreen: v })),
+      toggle(t('t.watch'), settings.watch, (v) => update({ watch: v })),
+      toggle(t('t.perch'), settings.perch, (v) => update({ perch: v })),
+      toggle(t('t.outfit'), settings.appOutfit, (v) => update({ appOutfit: v })),
+      toggle(t('t.hideFs'), settings.hideFullscreen, (v) => update({ hideFullscreen: v })),
     );
     panelEl.append(
-      h3('Bavardage'),
-      segs([['normal', 'Bavard'], ['calme', 'Calme'], ['muet', 'Muet']], settings.chatty || 'normal', (v) => update({ chatty: v })),
+      h3(t('h.chatty')),
+      segs(['normal', 'calme', 'muet'].map((c) => [c, t(`chatty.${c}`)]), settings.chatty || 'normal', (v) => update({ chatty: v })),
     );
     const privacy = document.createElement('div');
     privacy.className = 'note';
-    privacy.textContent = 'Il ne regarde que le nom de l’appli active et la position de sa fenêtre. Pas de capture d’écran, rien ne sort de ton PC, et ses réactions ne consomment aucun token.';
+    privacy.textContent = t('note.privacy');
     panelEl.append(privacy);
 
-    panelEl.append(h3('Taille'), segs([[3, 'S'], [4, 'M'], [5, 'L'], [6, 'XL']], settings.scale, (v) => update({ scale: v })));
+    panelEl.append(h3(t('h.size')), segs([[3, 'S'], [4, 'M'], [5, 'L'], [6, 'XL']], settings.scale, (v) => update({ scale: v })));
     panelEl.append(
-      h3('Dodo (AFK) après'),
-      segs([[30, '30 s'], [60, '1 min'], [300, '5 min'], [0, 'jamais']], settings.afkSeconds, (v) => update({ afkSeconds: v })),
+      h3(t('h.afk')),
+      segs([[30, '30 s'], [60, '1 min'], [300, '5 min'], [0, t('afk.never')]], settings.afkSeconds, (v) => update({ afkSeconds: v })),
     );
-    panelEl.append(h3('Réglages par défaut'));
+    panelEl.append(h3(t('h.defaults')));
     const defs = document.createElement('div');
     defs.className = 'segs';
     const mk = (label, fn) => {
@@ -697,42 +702,42 @@ function openPanelFn(name, refresh = false) {
       b.addEventListener('click', fn);
       defs.appendChild(b);
     };
-    mk('Enregistrer comme défaut', async () => {
+    mk(t('btn.saveDefault'), async () => {
       await api.saveDefaults();
-      say('Ces réglages sont maintenant ceux par défaut.', 'info', 3000);
+      say(t('say.savedDefault'), 'info', 3000);
       pet.react('happy', 1000);
     });
-    mk('Revenir aux défauts', async () => {
+    mk(t('btn.resetDefault'), async () => {
       settings = await api.resetSettings();
       applySettings();
       openPanelFn('settings', true);
-      say('Réglages par défaut restaurés.', 'info', 3000);
+      say(t('say.reset'), 'info', 3000);
     });
-    mk('Éditer le fichier', () => api.openConfig());
+    mk(t('btn.editFile'), () => api.openConfig());
     panelEl.append(defs);
 
     const n = document.createElement('div');
     n.className = 'note';
-    n.textContent = 'Les défauts sont dans clawd.config.json. Raccourci global : Ctrl+Alt+C pour me parler.';
+    n.textContent = t('note.defaults');
     panelEl.append(n);
   }
 
   if (name === 'brain') {
-    panelEl.append(panelHead('brain', 'Cerveau'));
-    panelEl.append(h3('Modèle'));
+    panelEl.append(panelHead('brain', t('brain.title')));
+    panelEl.append(h3(t('h.model')));
     const grid = document.createElement('div');
     grid.className = 'models';
     for (const [id, label, desc] of MODELS) {
       const b = document.createElement('button');
       b.className = `model${id === settings.model ? ' on' : ''}`;
-      b.innerHTML = `<b>${esc(label)}</b><span>${esc(desc)}</span>`;
+      b.innerHTML = `<b>${esc(label)}</b><span>${esc(t(desc))}</span>`;
       b.addEventListener('click', () => update({ model: id }));
       grid.appendChild(b);
     }
     panelEl.append(grid);
 
     const noEffort = settings.model.includes('haiku');
-    panelEl.append(h3('Effort de réflexion'));
+    panelEl.append(h3(t('h.effort')));
     const bars = document.createElement('div');
     bars.className = 'effort';
     const cur = EFFORTS.indexOf(settings.effort);
@@ -754,23 +759,23 @@ function openPanelFn(name, refresh = false) {
     panelEl.append(bars, labels);
     const n = document.createElement('div');
     n.className = 'note';
-    n.textContent = noEffort ? "Haiku n'a pas de réglage d'effort." : 'Plus d’effort = réflexion plus profonde, mais plus lent.';
+    n.textContent = t(noEffort ? 'note.noEffort' : 'note.effort');
     panelEl.append(n);
   }
 
   if (name === 'inventory') {
     const total = Object.keys(ITEMS).length;
     const owned = Object.keys(life.inv.unlocked).length;
-    panelEl.append(panelHead('chest', `Inventaire  ${owned}/${total}`));
+    panelEl.append(panelHead('chest', t('inv.title', { owned, total })));
     const info = document.createElement('div');
     info.className = 'inv-info';
-    info.textContent = 'Survole un objet. « Auto » = il choisit selon la saison, la fête, l’heure ou l’appli.';
+    info.textContent = t('inv.info');
     for (const slot of SLOTS) {
-      panelEl.append(h3(SLOT_NAMES[slot]));
+      panelEl.append(h3(slotName(slot)));
       const row = document.createElement('div');
       row.className = 'inv-row';
       const cur = life.inv.equipped[slot] || 'auto';
-      for (const [value, label] of [['auto', 'Auto'], ['none', 'Rien']]) {
+      for (const [value, label] of [['auto', t('inv.auto')], ['none', t('inv.none')]]) {
         const chip = document.createElement('button');
         chip.className = `btn inv-chip${cur === value ? ' on' : ''}`;
         chip.textContent = label;
@@ -788,7 +793,7 @@ function openPanelFn(name, refresh = false) {
         const c = document.createElement('canvas');
         drawItemIcon(c, id, 2, !unlocked);
         tile.append(c);
-        const label = unlocked ? it.name : `🔒 ${it.hint}`;
+        const label = unlocked ? itemName(id) : `🔒 ${itemHint(id)}`;
         tile.addEventListener('mouseenter', () => (info.textContent = label));
         tile.addEventListener('click', () => {
           if (!unlocked) return (info.textContent = label);
@@ -808,11 +813,11 @@ function openPanelFn(name, refresh = false) {
     termLines = document.createElement('div');
     termLines.className = 'term-lines';
     panelEl.append(termLines);
-    if (!log.length) addLog('l-sys', 'Rien pour l’instant. Tape une commande en dessous.');
+    if (!log.length) addLog('l-sys', t('term.empty'));
     else log.forEach(appendLine);
     const form = document.createElement('form');
     form.className = 'term-input';
-    form.innerHTML = '<span>&gt;</span><input spellcheck="false" placeholder="message pour Claude..." />';
+    form.innerHTML = `<span>&gt;</span><input spellcheck="false" placeholder="${esc(t('term.placeholder'))}" />`;
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const input = form.querySelector('input');
@@ -837,6 +842,8 @@ function closePanel() {
 
 // ---------------------------------------------------------------------------
 function applySettings() {
+  I18N.setLang(settings.language);
+  promptInput.placeholder = t('prompt.placeholder');
   pet.setScale(settings.scale);
   document.documentElement.style.setProperty('--petH', `${GH * settings.scale}px`);
   pet.wander = settings.wander;
@@ -922,5 +929,5 @@ pet.onPortal = portalStunt;
   applySettings();
   pet.react('hello', 1600);
   const firstRun = await life.init();
-  if (firstRun) say('Salut ! Clic gauche pour me parler, clic droit pour les outils.', '', 5000);
+  if (firstRun) say(t('hello'), '', 5000);
 })();

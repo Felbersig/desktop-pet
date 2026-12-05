@@ -1,5 +1,6 @@
 {
-  "cwd": "C:\chemin\vers\ton\dossier\de\travail",
+  "language": "en",
+  "cwd": "C:\\path\\to\\your\\work\\folder",
   "model": "claude-opus-5-5",
   "effort": "medium",
   "permissionMode": "default",

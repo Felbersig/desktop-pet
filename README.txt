@@ -35,6 +35,7 @@ Optional: copy clawd.config.example.json to clawd.config.json and adjust it.
 Without that file, safe defaults are used (permissionMode "default", which
 asks before every action).
 
+  language                          "en" (default) or "fr", also in Settings
   cwd                               working folder for the agent
   model, effort                     Claude model and reasoning effort
   permissionMode                    "default" (recommended) asks before each action
@@ -42,12 +43,13 @@ asks before every action).
   scale                             sprite size
   launcher                          .bat script run by the orange play button (optional)
 
-The UI text is in French.
+The UI is available in English and French (Settings > Language).
 
 
 PROJECT LAYOUT
 --------------
   src/main.mjs       Electron main process, windows, settings
+  src/i18n.js        UI texts (English and French), shared by both processes
   src/agent.mjs      Claude Code session (Agent SDK) -> events for the pet
   src/renderer/      sprite, animations, interface
   src/watcher.ps1    detects the foreground application

@@ -6,6 +6,9 @@ import { spawn } from 'node:child_process';
 import { Agent } from './agent.mjs';
 import { Transcript } from './transcript.mjs';
 import { Activity } from './activity.mjs';
+import { createRequire } from 'node:module';
+const i18n = createRequire(import.meta.url)('./i18n.js');
+const { t } = i18n;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,6 +24,7 @@ const SUMMON_KEY = 'Control+Alt+C';
 
 const BUILTIN_DEFAULTS = {
   cwd: app.getPath('home'),
+  language: 'en', // en | fr
   model: 'claude-opus-5-5',
   effort: 'high',
   permissionMode: 'default',
@@ -47,6 +51,7 @@ const configPath = path.join(__dirname, '..', 'clawd.config.json');
 const settingsPath = path.join(app.getPath('userData'), 'settings.json');
 let defaults = loadDefaults();
 let settings = loadSettings();
+i18n.setLang(settings.language);
 let win = null;
 let dragTimer = null;
 let saveTimer = null;
@@ -61,7 +66,7 @@ function loadDefaults() {
     return { ...BUILTIN_DEFAULTS, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) };
   } catch (err) {
     if (err.code === 'ENOENT') writeDefaults(BUILTIN_DEFAULTS);
-    else console.error(`clawd.config.json ignoré : ${err.message}`);
+    else console.error(`clawd.config.json ignored: ${err.message}`);
     return { ...BUILTIN_DEFAULTS };
   }
 }
@@ -280,6 +285,7 @@ ipcMain.handle('win:geometry', () => {
 function applySettings(patch) {
   const prev = settings;
   settings = { ...settings, ...patch };
+  if (patch.language) i18n.setLang(settings.language);
   if (patch.alwaysOnTop !== undefined) win.setAlwaysOnTop(settings.alwaysOnTop, 'floating');
   if (patch.cwd && patch.cwd !== prev.cwd) agent.newSession();
   if (patch.permissionMode) agent.setPermissionMode(settings.permissionMode);
@@ -303,7 +309,7 @@ ipcMain.on('settings:open-config', () => shell.openPath(configPath));
 ipcMain.handle('dialog:folder', async () => {
   fs.mkdirSync(settings.sessionsDir, { recursive: true });
   const r = await dialog.showOpenDialog(win, {
-    title: 'Dossier de travail de Clawd',
+    title: t('dialog.folder'),
     defaultPath: settings.sessionsDir,
     properties: ['openDirectory', 'createDirectory'],
   });
@@ -311,7 +317,7 @@ ipcMain.handle('dialog:folder', async () => {
 });
 ipcMain.handle('dialog:launcher', async () => {
   const r = await dialog.showOpenDialog(win, {
-    title: 'Script lancé par le bouton play',
+    title: t('dialog.launcher'),
     defaultPath: settings.launcher,
     filters: [{ name: 'Scripts', extensions: ['bat', 'cmd', 'exe', 'vbs'] }],
     properties: ['openFile'],
@@ -327,7 +333,7 @@ ipcMain.on('shell:open-sessions', () => {
 // Orange play button: runs the launcher script without a console window.
 ipcMain.handle('launcher:run', () => {
   const bat = settings.launcher;
-  if (!bat || !fs.existsSync(bat)) return { ok: false, error: `Launcher introuvable : ${bat}` };
+  if (!bat || !fs.existsSync(bat)) return { ok: false, error: t('launcher.missing', { path: bat }) };
   if (!/\.(bat|cmd)$/i.test(bat)) return shell.openPath(bat).then((e) => (e ? { ok: false, error: e } : { ok: true }));
   spawn('cmd.exe', ['/c', bat], { cwd: path.dirname(bat), detached: true, windowsHide: true, stdio: 'ignore' }).unref();
   return { ok: true };
@@ -343,9 +349,9 @@ ipcMain.on('agent:send', (_e, text) => {
 function openLogin(cmd) {
   const exe = path.join(__dirname, '..', 'node_modules', '@anthropic-ai', 'claude-agent-sdk-win32-x64', 'claude.exe');
   // `start "title" "exe" args` opens the exe in its own console window (no nested cmd quoting)
-  spawn('cmd.exe', ['/c', 'start', '"Clawd - connexion"', `"${exe}"`, cmd], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
+  spawn('cmd.exe', ['/c', 'start', `"${t('login.window')}"`, `"${exe}"`, cmd], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true }).unref();
   win?.webContents.send('agent:event', { type: 'status', state: 'idle' });
-  win?.webContents.send('agent:event', { type: 'say', text: cmd === '/login' ? 'J’ouvre une fenêtre de connexion 🔑 Connecte-toi puis ferme-la, et reparle-moi !' : 'Déconnexion lancée dans une fenêtre 🔒' });
+  win?.webContents.send('agent:event', { type: 'say', text: t(cmd === '/login' ? 'login.open' : 'logout.open') });
 }
 ipcMain.on('agent:stop', () => agent.stop());
 ipcMain.on('agent:new', () => agent.newSession());

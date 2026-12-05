@@ -1,6 +1,8 @@
 // Writes each Clawd session as a readable Markdown file in the sessions folder.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+const { t } = createRequire(import.meta.url)('./i18n.js');
 
 const pad = (n) => String(n).padStart(2, '0');
 const day = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -27,7 +29,7 @@ export class Transcript {
     this.file = path.join(s.sessionsDir, `${day(now)}_${time(now, 'h')} - ${slug(prompt) || 'session'}.md`);
     fs.writeFileSync(
       this.file,
-      `# Session Clawd — ${day(now)} ${time(now)}\n\n- Dossier : \`${s.cwd}\`\n- Modèle : ${s.model} (effort ${s.effort})\n`,
+      `# ${t('tr.title')} — ${day(now)} ${time(now)}\n\n- ${t('tr.folder')}: \`${s.cwd}\`\n- ${t('tr.model')}: ${s.model} (effort ${s.effort})\n`,
     );
   }
 
@@ -46,7 +48,7 @@ export class Transcript {
         case 'user':
           if (!this.file) this.start(ev.text);
           this.clawdHeader = false;
-          this.write(`\n## ${time(new Date())} · Toi\n\n${ev.text}\n`);
+          this.write(`\n## ${time(new Date())} · ${t('tr.you')}\n\n${ev.text}\n`);
           break;
         case 'text-start':
           this.text = '';
@@ -67,10 +69,10 @@ export class Transcript {
           if (ev.isError) this.write(`  - ✗ ${firstLine(ev.text)}\n`);
           break;
         case 'permission-done':
-          if (ev.decision === 'deny') this.write('  - ✗ refusé\n');
+          if (ev.decision === 'deny') this.write(`  - ✗ ${t('tr.denied')}\n`);
           break;
         case 'result':
-          this.write(`\n_${ev.ok ? '✓' : '✗'} ${(ev.durationMs / 1000).toFixed(1)} s · ${ev.turns} tours_\n`);
+          this.write(`\n_${ev.ok ? '✓' : '✗'} ${(ev.durationMs / 1000).toFixed(1)} s · ${t('log.turns', { n: ev.turns })}_\n`);
           if (!ev.ok && ev.text) this.write(`\n> ${firstLine(ev.text)}\n`);
           break;
         case 'error':

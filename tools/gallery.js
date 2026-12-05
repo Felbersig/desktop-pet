@@ -3,23 +3,23 @@ window.api = { moveBy: async () => ({ clamped: false }) };
 
 const SCALE = 4;
 const SECTIONS = [
-  ['Au repos', [
-    ['idle', 'Tranquille'], ['walk', 'Se balade'], ['sleep', 'Dort (AFK)'], ['stretch', 'S’étire, bâille'],
-    ['dance', 'Danse'], ['juggle', 'Jongle'], ['coffee', 'Pause café'], ['book', 'Lit un livre'],
-    ['sneeze', 'Éternue'], ['trip', 'Trébuche'], ['fly', 'Chasse la mouche'], ['phone', 'Téléphone'], ['purr', 'Caresse'],
+  ['Idle', [
+    ['idle', 'Chilling'], ['walk', 'Walking around'], ['sleep', 'Sleeping (AFK)'], ['stretch', 'Stretching, yawning'],
+    ['dance', 'Dancing'], ['juggle', 'Juggling'], ['coffee', 'Coffee break'], ['book', 'Reading a book'],
+    ['sneeze', 'Sneezing'], ['trip', 'Tripping'], ['fly', 'Chasing a fly'], ['phone', 'On the phone'], ['purr', 'Being petted'],
   ]],
-  ['Selon l’appli que tu utilises', [
-    ['mine', 'Minecraft : mine'], ['hack', 'Code : tape'], ['gamepad', 'Jeux : manette'], ['watch', 'Vidéo : popcorn'],
+  ['Depending on the app you use', [
+    ['mine', 'Minecraft: mining'], ['hack', 'Code: typing'], ['gamepad', 'Games: controller'], ['watch', 'Video: popcorn'],
   ]],
-  ['Réfléchit', [['thinking', 'Bulles'], ['think-pace', 'Fait les cent pas'], ['think-chin', 'Se gratte le menton'], ['idea', 'Idée !']]],
-  ['Travaille (selon l’outil de Claude)', [
-    ['working', 'Ordi portable'], ['work-terminal', 'Commande'], ['work-search', 'Lit / cherche'], ['work-write', 'Modifie un fichier'],
-    ['work-web', 'Web'], ['work-clones', 'Sous-agents'], ['work-todo', 'Liste de tâches'], ['talking', 'Parle'], ['waiting', 'Demande la permission'],
+  ['Thinking', [['thinking', 'Bubbles'], ['think-pace', 'Pacing around'], ['think-chin', 'Scratching his chin'], ['idea', 'Idea!']]],
+  ['Working (depending on Claude’s tool)', [
+    ['working', 'Laptop'], ['work-terminal', 'Command'], ['work-search', 'Reading / searching'], ['work-write', 'Editing a file'],
+    ['work-web', 'Web'], ['work-clones', 'Subagents'], ['work-todo', 'Task list'], ['talking', 'Talking'], ['waiting', 'Asking for permission'],
   ]],
-  ['Réactions & outils', [
-    ['happy', 'Content'], ['error', 'Erreur'], ['dizzy', 'Étourdi'], ['startle', 'Surpris'], ['notice', 'Une fenêtre apparaît'], ['hello', 'Coucou'], ['itemget', 'Nouvel objet !'],
-    ['launch', 'Bouton play'], ['folder', 'Dossier'], ['gear', 'Réglages'], ['brain', 'Cerveau'], ['drag', 'Attrapé'], ['drag-sick', 'Secoué : nausée'], ['woozy', 'Reposé : tête qui tourne'], ['hop', 'Saute sur une fenêtre'],
-    ['portal-code', 'Portail : code'], ['portal-ready', 'Portail : prêt'],
+  ['Reactions & tools', [
+    ['happy', 'Happy'], ['error', 'Error'], ['dizzy', 'Dizzy'], ['startle', 'Startled'], ['notice', 'A window shows up'], ['hello', 'Hello'], ['itemget', 'New item!'],
+    ['launch', 'Play button'], ['folder', 'Folder'], ['gear', 'Settings'], ['brain', 'Brain'], ['drag', 'Grabbed'], ['drag-sick', 'Shaken: nauseous'], ['woozy', 'Put down: head spinning'], ['hop', 'Jumping on a window'],
+    ['portal-code', 'Portal: coding'], ['portal-ready', 'Portal: ready'],
   ]],
 ];
 const LOOP = { woozy: 3200, notice: 900, idea: 700, happy: 1100, error: 1500, dizzy: 1800, launch: 1300, itemget: 2400, startle: 700, hello: 1600 };
@@ -70,20 +70,20 @@ for (const [title, states] of SECTIONS) {
 
 // accessories, grouped by how you unlock them
 const groups = [
-  ['Accessoires : ce que tu fais sur ton PC', (it) => it.unlock.startsWith('app:')],
-  ['Accessoires : saisons, fêtes, nuit, cadeaux', (it) => !it.unlock.startsWith('app:')],
+  ['Accessories: what you do on your PC', (it) => it.unlock.startsWith('app:')],
+  ['Accessories: seasons, holidays, night, gifts', (it) => !it.unlock.startsWith('app:')],
 ];
 for (const [title, test] of groups) {
   const g = section(title);
   for (const [id, it] of Object.entries(ITEMS)) {
     if (!test(it)) continue;
-    makePet(cell(g, `${it.name} — ${it.hint}`), 'idle', { outfit: { [it.slot]: id } });
+    makePet(cell(g, `${itemName(id)} — ${itemHint(id)}`), 'idle', { outfit: { [it.slot]: id } });
   }
 }
 
 // portals
-const pg = section('Portails');
-for (const [color, deg, label] of [['blue', -90, 'Bleu, au sol'], ['orange', 0, 'Orange, mur'], ['orange', -45, 'Orange, rampe'], ['orange', 90, 'Orange, plafond']]) {
+const pg = section('Portals');
+for (const [color, deg, label] of [['blue', -90, 'Blue, floor'], ['orange', 0, 'Orange, wall'], ['orange', -45, 'Orange, ramp'], ['orange', 90, 'Orange, ceiling']]) {
   const c = cell(pg, label);
   const n = 40;
   c.width = c.height = n * SCALE;

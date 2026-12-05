@@ -2,19 +2,18 @@
 // message stream into small, UI-friendly events for the pet.
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import path from 'node:path';
+import { createRequire } from 'node:module';
+const { t } = createRequire(import.meta.url)('./i18n.js');
 
 const PET_PROMPT = `You are Clawd, a small pixel desktop pet living on the user's Windows desktop.
 You can act on the user's PC through your tools (shell, files, web). The user only sees short
 thought bubbles of what you do, so keep replies concise and friendly, and reply in the user's language.`;
 
-const PERM_TITLES = {
-  Bash: 'Je peux lancer cette commande ?',
-  PowerShell: 'Je peux lancer cette commande ?',
-  Write: 'Je peux écrire ce fichier ?',
-  Edit: 'Je peux modifier ce fichier ?',
-  MultiEdit: 'Je peux modifier ce fichier ?',
-  WebFetch: 'Je peux ouvrir cette page ?',
-  WebSearch: 'Je peux chercher sur le web ?',
+// permission bubble title: our own wording for common tools, else the SDK's
+const permTitle = (tool) => {
+  const key = `perm.${tool}`;
+  const s = t(key);
+  return s === key ? null : s;
 };
 
 const clip = (s, n) => {
@@ -47,7 +46,7 @@ export function summarizeTool(name, input = {}) {
     case 'Agent':
       return { icon: 'agent', text: clip(input.description || input.prompt, 70) };
     case 'TodoWrite':
-      return { icon: 'todo', text: `${(input.todos || []).length} tâches` };
+      return { icon: 'todo', text: t('tool.todos', { n: (input.todos || []).length }) };
     default:
       return { icon: '>', text: clip(`${name} ${JSON.stringify(input)}`, 80) };
   }
@@ -208,7 +207,7 @@ export class Agent {
         type: 'permission',
         id,
         toolName,
-        title: PERM_TITLES[toolName] || opts.title || `Utiliser ${opts.displayName || toolName} ?`,
+        title: permTitle(toolName) || opts.title || t('perm.other', { tool: opts.displayName || toolName }),
         icon: sum.icon,
         text: sum.text,
         reason: opts.decisionReason || '',
@@ -222,12 +221,12 @@ export class Agent {
     this.pending.delete(id);
     this.emit({ type: 'permission-done', id, decision });
     this.emit({ type: 'status', state: decision === 'deny' ? 'thinking' : 'working' });
-    if (decision === 'deny') p.resolve({ behavior: 'deny', message: "L'utilisateur a refusé." });
+    if (decision === 'deny') p.resolve({ behavior: 'deny', message: 'The user declined.' });
     else p.resolve({ behavior: 'allow', updatedPermissions: decision === 'always' ? p.suggestions : undefined });
   }
 
   finishRun() {
-    for (const [, p] of this.pending) p.resolve({ behavior: 'deny', message: 'Annulé' });
+    for (const [, p] of this.pending) p.resolve({ behavior: 'deny', message: 'Cancelled' });
     this.pending.clear();
     this.q = null;
     this.run = null;

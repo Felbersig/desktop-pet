@@ -2,29 +2,6 @@
 // unlocks accessories, sits on your windows and says a word now and then.
 // 100 % local: nothing here ever calls Claude, so it costs no tokens.
 
-const APP_LINES = {
-  minecraft: ['Minecraft ! Ramène-moi des diamants 💎', 'Attention aux creepers… ssssss 💥', 'Je creuse avec toi ⛏'],
-  code: ['On code ? Je surveille les bugs 🐛', 'Pense à sauvegarder 😉', 'Mode dev activé 💻'],
-  discord: ['Passe le bonjour sur Discord !', 'Je mets mon casque 🎧'],
-  steam: ['Bonne partie ! 🎮', 'Je t’encourage d’ici !'],
-  rdr2: ['Yeehaw 🤠', 'Prends soin de ton cheval !'],
-  forza: ['Vroum vroum 🏎', 'Attention aux virages !'],
-  gta: ['Respecte le code de la route… ou pas 😏'],
-  sims: ['Sul sul ! 💚', 'N’enlève pas l’échelle de la piscine…'],
-  worldbox: ['Tu joues à Dieu ? 😇', 'Sois gentil avec tes petits habitants'],
-  space: ['Vers l’infini et au-delà 🚀'],
-  resolve: ['Silence, ça tourne 🎬', 'Joli montage en vue !'],
-  photoshop: ['Un artiste au travail 🎨'],
-  builder: ['On construit quoi ? 🏗'],
-  video: ['Je prends le popcorn 🍿', 'C’est quoi le programme ?'],
-  music: ['J’adore ce son 🎶', 'Ça donne envie de danser !'],
-  voice: ['Test, test… 🎤'],
-  ai: ['Oh, un collègue IA 👀'],
-  terminal: ['Mode hacker 😎'],
-  office: ['Au boulot 👔', 'Un rapport à rendre ?'],
-  python: ['Python ! sssss 🐍'],
-};
-
 // fidgets that join the pool while you're in an app
 const CONTEXT_BY_APP = {
   minecraft: ['mine', 'mine', 'mine'],
@@ -163,7 +140,7 @@ class Life {
     this.pet.sleeping = false;
     this.pet.itemGet = id;
     this.pet.react('itemget', 2400);
-    if (this.getSettings().chatty !== 'muet') this.say(`Nouvel objet : ${it.name} ! ✨ (clic droit → inventaire)`, '', 5500);
+    if (this.getSettings().chatty !== 'muet') this.say(t('life.newItem', { name: itemName(id) }), '', 5500);
     setTimeout(() => (this.celebrating = false), 2900);
   }
 
@@ -179,13 +156,13 @@ class Life {
 
   greet() {
     const h = new Date().getHours();
-    const holiday = this.cal.holidays.map((x) => HOLIDAY_NAMES[x])[0];
-    this.chat(holiday || (h < 12 ? 'Bonjour ! ☀' : h < 18 ? 'Coucou ! 👋' : 'Bonsoir 🌙'), true);
+    const holiday = this.cal.holidays.map((x) => t(`holiday.${x}`))[0];
+    this.chat(holiday || t(h < 12 ? 'greet.morning' : h < 18 ? 'greet.afternoon' : 'greet.evening'), true);
   }
 
   onPetted() {
     this.bump('pets');
-    if (Math.random() < 0.3) this.say(pick(['Hihi 😊', 'Ronron…', '❤']), '', 2000);
+    if (Math.random() < 0.3) this.say(pick(t('petted')), '', 2000);
   }
 
   // ---------------------------------------------------------------- what you're doing
@@ -248,8 +225,8 @@ class Life {
   onApp(app) {
     let unlocked = false;
     for (const [id, it] of Object.entries(ITEMS)) if (it.unlock === `app:${app}` && this.unlock(id)) unlocked = true;
-    const lines = APP_LINES[app];
-    if (!unlocked && lines && Date.now() - (this.inv.lastAppLine[app] || 0) > 45 * 60e3 && Math.random() < 0.7) {
+    const lines = t(`app.${app}`);
+    if (!unlocked && Array.isArray(lines) && Date.now() - (this.inv.lastAppLine[app] || 0) > 45 * 60e3 && Math.random() < 0.7) {
       if (this.chat(pick(lines))) {
         this.inv.lastAppLine[app] = Date.now();
         this.save();
@@ -268,7 +245,7 @@ class Life {
       this.bump('days'); // one more day together
       this.greet();
     } else if (awayMs > 10 * 60e3) {
-      this.chat(pick(['Re ! 👋', 'Te revoilà !', 'Tu m’as manqué 🥺']), true);
+      this.chat(pick(t('back')), true);
     }
     if (awayMs > 5 * 60e3) this.sessionStart = Date.now();
   }
@@ -291,7 +268,7 @@ class Life {
     // gentle nudges, at most once each
     const key = `late-${today}`;
     if (this.cal.hour >= 1 && this.cal.hour < 5 && !this.inv.notes[key]) {
-      if (this.chat('Il est tard… pense à aller dormir 😴', true)) {
+      if (this.chat(t('late'), true)) {
         this.inv.notes = { [key]: true };
         this.save();
       }
@@ -301,7 +278,7 @@ class Life {
     if (now - this.sessionStart > 2 * 3600e3) {
       this.sessionStart = now;
       this.bump('longsession');
-      if (this.chat('Ça fait 2 h que tu es dessus, petite pause ? ☕', true)) this.pet.startFidget('coffee');
+      if (this.chat(t('break'), true)) this.pet.startFidget('coffee');
     }
   }
 
