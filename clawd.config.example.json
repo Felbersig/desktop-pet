@@ -1,0 +1,20 @@
+{
+  "cwd": "C:\chemin\vers\ton\dossier\de\travail",
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "permissionMode": "default",
+  "alwaysOnTop": true,
+  "wander": true,
+  "showThoughts": true,
+  "scale": 5,
+  "afkSeconds": 300,
+  "fidgets": true,
+  "portals": true,
+  "animFreq": "normal",
+  "interFreq": "rare",
+  "watch": true,
+  "perch": true,
+  "appOutfit": true,
+  "hideFullscreen": true,
+  "chatty": "normal"
+}

@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Clawd — atelier accessoires</title>
+    <style>
+      body { margin: 0; padding: 8px; background: #3b4a5c; color: #fff; font: 12px monospace; }
+      .row { display: flex; gap: 6px; margin-bottom: 6px; align-items: center; }
+      .row b { width: 110px; }
+      canvas { image-rendering: pixelated; background: #6d8299; }
+      canvas.light { background: #e9eef3; }
+    </style>
+  </head>
+  <body>
+    <!-- dev only: needs a local server (scripts load from ../src). ?ids=a,b&scale=n -->
+    <script src="../src/renderer/sprites.js"></script>
+    <script src="../src/renderer/items.js"></script>
+    <script src="../src/renderer/pet.js"></script>
+    <script>
+      window.api = { moveBy: async () => ({ clamped: false }) };
+      const q = new URLSearchParams(location.search);
+      const ids = (q.get('ids') || Object.keys(ITEMS).join(',')).split(',');
+      const scale = Number(q.get('scale') || 6);
+      for (const id of ids) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML = `<b>${id}</b>`;
+        document.body.append(row);
+        ['idle', 'walk', 'happy'].forEach((state, i) => {
+          const c = document.createElement('canvas');
+          if (i === 1) c.className = 'light';
+          row.append(c);
+          const p = new Pet(c);
+          p.setScale(scale);
+          p.wander = p.fidgets = false;
+          p.afkMs = Infinity;
+          p.outfit = { [ITEMS[id].slot]: id };
+          p.walk = { dir: 1, until: Infinity };
+          p.currentState = (now) => {
+            if (state === 'happy' && now - p.stateStart > 1100) p.stateStart = now;
+            return state;
+          };
+        });
+      }
+    </script>
+  </body>
+</html>

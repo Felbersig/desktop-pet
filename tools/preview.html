@@ -1,0 +1,1985 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Clawd — galerie</title>
+<style>
+  body { margin: 0; padding: 16px 20px 40px; background: #2b3542; color: #f3eee7; font: 14px/1.3 Consolas, monospace; }
+  h1 { margin: 0 0 4px; font-size: 22px; color: #e7987c; }
+  p.sub { margin: 0 0 8px; color: #9aa3ad; }
+  h2 { margin: 22px 0 10px; font-size: 16px; color: #f4c142; font-weight: normal; letter-spacing: 1px; text-transform: uppercase; }
+  .grid { display: flex; flex-wrap: wrap; gap: 10px; }
+  .cell { width: 168px; background: #3b4a5c; border-radius: 6px; padding: 4px 4px 8px; text-align: center; }
+  .cell:nth-child(even) { background: #e9eef3; color: #222; }
+  .cell canvas { display: block; margin: 0 auto 4px; image-rendering: pixelated; max-width: 160px; }
+  .cell span { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Clawd — galerie des animations et accessoires</h1>
+<p class="sub">Généré par <code>npm run preview</code> depuis le code du pet.</p>
+<script>/* src/renderer/sprites.js */
+// Pixel-art engine: Clawd (the Claude Code mascot) and his props, drawn from code.
+// Everything lives on a small grid, then gets scaled up with hard edges.
+
+const GW = 40;
+const GH = 30;
+
+const C = {
+  body: '#D97757',
+  bodyHi: '#E7987C',
+  bodyLo: '#BC5F41',
+  eye: '#1E1511',
+  outline: '#2A1A13',
+  shadow: 'rgba(20, 10, 5, 0.28)',
+  white: '#FBF7F0',
+  yellow: '#F4C142',
+  blue: '#6F8FD8',
+  green: '#7DD87A',
+  grey: '#9AA3AD',
+  greyDk: '#5F6873',
+  pink: '#F2A3B8',
+  pinkDk: '#D7718F',
+};
+
+class PixelBuffer {
+  constructor(w, h) {
+    this.w = w;
+    this.h = h;
+    this.under = new Array(w * h);
+    this.solid = new Array(w * h);
+    this.fx = new Array(w * h);
+  }
+  clear() {
+    this.under.fill(null);
+    this.solid.fill(null);
+    this.fx.fill(null);
+  }
+  px(x, y, c, layer = 'solid') {
+    x = Math.round(x);
+    y = Math.round(y);
+    if (x < 0 || y < 0 || x >= this.w || y >= this.h || !c) return;
+    this[layer][y * this.w + x] = c;
+  }
+  rect(x, y, w, h, c, layer) {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) this.px(x + i, y + j, c, layer);
+  }
+  // rows: array of strings, colors: { char: color }, '.' = empty
+  sprite(rows, x, y, colors, layer) {
+    rows.forEach((row, j) => {
+      for (let i = 0; i < row.length; i++) {
+        const c = colors[row[i]];
+        if (c) this.px(x + i, y + j, c, layer);
+      }
+    });
+  }
+  filled(x, y) {
+    return x >= 0 && y >= 0 && x < this.w && y < this.h && !!this.solid[y * this.w + x];
+  }
+  // every drawn cell in paint order (shadow, outline, solid, fx) — used to blit with masks
+  forEachCell(fn) {
+    const each = (arr) => arr.forEach((c, i) => c && fn(i % this.w, Math.floor(i / this.w), c));
+    each(this.under);
+    for (let y = 0; y < this.h; y++)
+      for (let x = 0; x < this.w; x++)
+        if (!this.filled(x, y) && (this.filled(x - 1, y) || this.filled(x + 1, y) || this.filled(x, y - 1) || this.filled(x, y + 1)))
+          fn(x, y, C.outline);
+    each(this.solid);
+    each(this.fx);
+  }
+  render(ctx, s) {
+    ctx.clearRect(0, 0, this.w * s, this.h * s);
+    const draw = (arr) => {
+      for (let i = 0; i < arr.length; i++) {
+        if (!arr[i]) continue;
+        ctx.fillStyle = arr[i];
+        ctx.fillRect((i % this.w) * s, Math.floor(i / this.w) * s, s, s);
+      }
+    };
+    draw(this.under);
+    // 1px outline around everything on the solid layer
+    ctx.fillStyle = C.outline;
+    for (let y = 0; y < this.h; y++) {
+      for (let x = 0; x < this.w; x++) {
+        if (this.filled(x, y)) continue;
+        if (this.filled(x - 1, y) || this.filled(x + 1, y) || this.filled(x, y - 1) || this.filled(x, y + 1)) {
+          ctx.fillRect(x * s, y * s, s, s);
+        }
+      }
+    }
+    draw(this.solid);
+    draw(this.fx);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clawd. Silhouette taken from the Claude Code splash:  ▐▛███▜▌ / ▝▜█████▛▘ / ▘▘ ▝▝
+// pose = { ox, dy, squash, legH, legLift[4], legSpread, eyes, look:[dx,dy], armL, armR, armLDy, armRDy, mouth }
+function drawClawd(b, p) {
+  const ox = p.ox || 0;
+  const legH = p.legH ?? 3;
+  const ground = 27; // shadow row
+  const bottom = ground - 1 - legH + (p.dy || 0); // last body row
+  const top = bottom - 10 + (p.squash || 0);
+  const L = 12 + ox;
+  // seasick: greenish body
+  const body = p.sick ? '#A9B35E' : C.body;
+  const bodyHi = p.sick ? '#C4CC7E' : C.bodyHi;
+  const bodyLo = p.sick ? '#7E8A3F' : C.bodyLo;
+
+  // shadow (shrinks while airborne)
+  const air = Math.max(0, -(p.dy || 0));
+  const sw = Math.max(8, 16 - air * 2);
+  b.rect(L + (16 - sw) / 2, ground, sw, 1, C.shadow, 'under');
+
+  // legs
+  const legX = [1, 4, 10, 13];
+  const spread = p.legSpread || [0, 0, 0, 0];
+  legX.forEach((lx, i) => {
+    const lift = p.legLift?.[i] || 0;
+    const h = Math.min(legH, ground - 1 - bottom) - lift;
+    if (h > 0) b.rect(L + lx + spread[i], bottom + 1, 2, h, i % 3 ? bodyLo : body);
+  });
+
+  // body
+  b.rect(L, top, 16, bottom - top + 1, body);
+  b.rect(L + 1, top, 14, 1, bodyHi);
+  b.rect(L, bottom, 16, 1, bodyLo);
+
+  // arms (3x2 nubs)
+  const armY = top + 6;
+  const arm = (side, kind, extra = 0) => {
+    const x = side < 0 ? L - 3 : L + 16;
+    let y = armY + extra;
+    if (kind === 'up') y = top + 2 + extra;
+    if (kind === 'mid') y = top + 4 + extra;
+    if (kind === 'type') y = top + 9 + extra;
+    if (kind === 'none') return { x, y, kind };
+    b.rect(x, y, 3, 2, body);
+    if (kind === 'up') b.rect(side < 0 ? L - 1 : L + 16, y + 2, 1, 1, body); // elbow joins the body
+    return { x, y, kind };
+  };
+  const armL = arm(-1, p.armL || 'down', p.armLDy || 0);
+  const armR = arm(1, p.armR || 'down', p.armRDy || 0);
+
+  // eyes
+  const [lx, ly] = p.look || [0, 0];
+  const ey = top + 3 + ly;
+  const eyeL = L + 3 + lx;
+  const eyeR = L + 11 + lx;
+  const eyes = p.eyes || 'open';
+  for (const ex of [eyeL, eyeR]) {
+    switch (eyes) {
+      case 'blink':
+        b.rect(ex, ey + 1, 2, 1, C.eye);
+        break;
+      case 'closed':
+        b.rect(ex, ey + 2, 2, 1, C.eye);
+        break;
+      case 'happy':
+        b.px(ex - 1, ey + 2, C.eye);
+        b.rect(ex, ey + 1, 2, 1, C.eye);
+        b.px(ex + 2, ey + 2, C.eye);
+        break;
+      case 'focus':
+        b.rect(ex, ey + 1, 2, 2, C.eye);
+        break;
+      case 'wide':
+        b.rect(ex, ey - 1, 2, 4, C.eye);
+        break;
+      case 'x':
+        b.px(ex - 1, ey, C.eye);
+        b.px(ex + 1, ey, C.eye);
+        b.px(ex, ey + 1, C.eye);
+        b.px(ex - 1, ey + 2, C.eye);
+        b.px(ex + 1, ey + 2, C.eye);
+        break;
+      default:
+        b.rect(ex, ey, 2, 3, C.eye);
+    }
+  }
+  if (p.mouth === 'wavy') {
+    // queasy zig-zag mouth
+    for (let i = 0; i < 6; i++) b.px(L + 5 + i, top + 7 + (i % 2), C.eye);
+  } else if (p.mouth) b.rect(L + 7, top + 7, 2, p.mouth === 'yawn' ? 3 : 1, C.eye);
+  return { top, bottom, L, armL, armR, lx, ly };
+}
+
+// ---------------------------------------------------------------------------
+// Props
+const FOLDER = [
+  'yyyy.......',
+  'yYYYy......',
+  'yyyyyyyyyyy',
+  'yLLLLLLLLLy',
+  'yLYYYYYYYYy',
+  'yLYYYYYYYYy',
+  'yLYYYYYYYYy',
+  'yyyyyyyyyyy',
+];
+const FOLDER_C = { y: '#C98E1C', Y: '#EAB53C', L: '#F7D774' };
+
+const BRAIN = [
+  '..PPP.PPP..',
+  '.PPPpPpPPP.',
+  'PPpPPpPPpPP',
+  'PpPPPpPPPpP',
+  'PPPpPpPpPPP',
+  'PpPPPpPPPpP',
+  '.PPpPpPpPP.',
+  '..PPPPPPP..',
+  '....ppp....',
+];
+const BRAIN_C = { P: C.pink, p: C.pinkDk };
+
+const LAPTOP = [
+  'gggggggggggggg',
+  'gGGGGGGGGGGGGg',
+  'gGGGGGwGGGGGGg',
+  'gGGGGwwwGGGGGg',
+  'gGGGGGwGGGGGGg',
+  'gGGGGGGGGGGGGg',
+  'kkkkkkkkkkkkkk',
+];
+const LAPTOP_C = { g: '#4A515B', G: '#3A4049', w: C.body, k: '#22262B' };
+
+// the orange play button, as a little sign Clawd holds up
+const PLAY_SIGN = [
+  'WWWWWWWWWWW',
+  'WWWOWWWWWWW',
+  'WWWOOOWWWWW',
+  'WWWOOOOOWWW',
+  'WWWOOOOOOWW',
+  'WWWOOOOOWWW',
+  'WWWOOOWWWWW',
+  'WWWOWWWWWWW',
+  'WWWWWWWWWWW',
+];
+const BANG = ['YY', 'YY', 'YY', 'YY', '..', 'YY'];
+const QUESTION = ['YYYY', '...Y', '.YYY', '.Y..', '....', '.Y..'];
+const Z_GLYPH = ['zzzz', '..z.', '.z..', 'zzzz'];
+const STAR = ['..S..', '..S..', 'SSSSS', '..S..', '..S..'];
+
+// --- idle props ---
+const MUG = ['cccc.', 'WWWWW', 'WWWW.', 'WWWW.'];
+const MUG_C = { W: '#F4F1EA', c: '#6B3E26' };
+const BOOK = [
+  'bWWWWbWWWWb',
+  'bWllWbWllWb',
+  'bWWWWbWWWWb',
+  'bWllWbWllWb',
+  'bWWWWbWWWWb',
+  'bbbbbbbbbbb',
+];
+const BOOK_C = { b: '#8A4B2E', W: '#F7F1E1', l: '#B9AE9A' };
+const NOTE = ['..nn', '..n.', '..n.', 'nnn.', 'nnn.'];
+const PHONE = ['kkkk', 'kssk', 'kssk', 'kssk', 'kkkk'];
+const BULB = ['.yyy.', 'yyyyy', 'yyWyy', 'yyyyy', '.yyy.', '.ggg.', '.ggg.'];
+const BULB_C = { y: '#FFE066', W: '#FFFFFF', g: '#9AA3AD' };
+
+// --- work props ---
+const LENS = ['..www..', '.w...w.', 'w.....w', 'w.....w', 'w.....w', '.w...w.', '..www..'];
+const PENCIL = ['......pp', '.....ypp', '....yyy.', '...yyy..', '..yyy...', '.www....', 'kw......', 'k.......'];
+const PENCIL_C = { p: '#F2A3B8', y: '#F4C142', w: '#E8C9A0', k: '#2A1A13' };
+const ANTENNA = ['g.....g', '.g...g.', '..ggg..', '...k...', '...k...', '...k...'];
+const ANTENNA_C = { g: '#C9D3DD', k: '#5F6873' };
+const MINI = ['..BBBBBBBB..', '..BKBBBBKB..', 'BBBBBBBBBBBB', '..BBBBBBBB..', '..B.B..B.B..'];
+const MINI_C = { B: C.body, K: C.eye };
+const CLIPBOARD = [
+  '..kkkk..',
+  'bbbbbbbb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bWWWWWWb',
+  'bbbbbbbb',
+];
+const CLIPBOARD_C = { k: '#9AA3AD', b: '#8A5A3C', W: '#F7F1E1' };
+
+const hash = (n) => {
+  n = (n ^ 61) ^ (n >>> 16);
+  n = (n + (n << 3)) | 0;
+  n ^= n >>> 4;
+  n = Math.imul(n, 0x27d4eb2d);
+  return (n ^ (n >>> 15)) >>> 0;
+};
+
+// little CRT with scrolling green "code"
+function drawCRT(b, x, y, t) {
+  b.rect(x, y, 9, 8, '#3A3F47');
+  b.rect(x + 1, y + 1, 7, 6, '#0E1A12');
+  const scroll = Math.floor(t / 160);
+  for (let r = 0; r < 5; r++) {
+    const len = 1 + (hash(r + scroll) % 6);
+    const cursor = r === 4 && Math.floor(t / 300) % 2;
+    b.rect(x + 1 + (hash(r + scroll + 99) % 2), y + 1 + r, len, 1, cursor ? C.white : C.green);
+  }
+  b.rect(x + 3, y + 8, 3, 1, '#3A3F47');
+  b.rect(x + 1, y + 9, 7, 1, '#3A3F47');
+}
+
+// spinning radar waves above the antenna
+function drawWaves(b, cx, cy, t) {
+  for (let k = 0; k < 2; k++) {
+    const r = 2 + ((t / 110 + k * 4) % 8);
+    for (let a = -2.7; a <= -0.45; a += 0.12) b.px(cx + Math.cos(a) * r, cy + Math.sin(a) * r, k ? '#9FD0FF' : C.blue, 'fx');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Portals (blue / orange). angle = direction the portal faces (its normal).
+const PORTAL_PAL = {
+  blue: { rim: '#56C8FF', light: '#A6E6FF', mid: '#1E7FD8', dark: '#0B3E7A', glow: 'rgba(60,170,255,0.32)', trail: '#3BA7FF' },
+  orange: { rim: '#FFAA33', light: '#FFD38A', mid: '#E86A00', dark: '#7A3300', glow: 'rgba(255,140,30,0.32)', trail: '#FF9A2E' },
+};
+
+function drawPortal(b, cx, cy, angle, a, th, t, pal) {
+  if (a < 0.6 || th < 0.4) return;
+  const nx = Math.cos(angle), ny = Math.sin(angle);
+  const tx = -ny, ty = nx;
+  const R = Math.ceil(a + 4);
+  for (let y = -R; y <= R; y++) {
+    for (let x = -R; x <= R; x++) {
+      const u = x * tx + y * ty;
+      const w = x * nx + y * ny;
+      const e = (u * u) / (a * a) + (w * w) / (th * th);
+      if (e <= 1) {
+        let col = pal.rim;
+        if (e < 0.5) {
+          const s = Math.sin(Math.atan2(w / th, u / a) * 3 - t / 140 + Math.sqrt(e) * 7);
+          col = s > 0.35 ? pal.light : s < -0.35 ? pal.dark : pal.mid;
+        }
+        b.px(cx + x, cy + y, col);
+      } else if (e <= 1.8) {
+        b.px(cx + x, cy + y, pal.glow, 'under');
+      }
+    }
+  }
+  // sparks drifting out of the portal
+  for (let i = 0; i < 6; i++) {
+    const ph = (t / 650 + i / 6) % 1;
+    if (ph > 0.75) continue;
+    const u = ((hash(i * 7 + Math.floor(t / 650 + i / 6)) % 100) / 100 - 0.5) * a * 1.5;
+    const w = th + 1 + ph * 6;
+    b.px(cx + u * tx + w * nx, cy + u * ty + w * ny, pal.light, 'fx');
+  }
+}
+
+// Procedural gear so it can spin smoothly at any angle.
+function drawGear(b, cx, cy, angle, r = 5, layer = 'solid') {
+  for (let y = -r - 1; y <= r + 1; y++) {
+    for (let x = -r - 1; x <= r + 1; x++) {
+      const d = Math.hypot(x, y);
+      const a = Math.atan2(y, x) + angle;
+      const tooth = Math.cos(a * 6) > 0.35;
+      if (d < 1.6) continue; // hole
+      if (d <= r - 1.6 || (d <= r + 0.4 && tooth)) {
+        b.px(cx + x, cy + y, d < r - 2.8 ? C.greyDk : C.grey, layer);
+      }
+    }
+  }
+}
+
+function drawThoughtDots(b, x, y, n) {
+  // white puffs growing toward the bubble
+  if (n > 0) b.rect(x, y, 1, 1, C.white);
+  if (n > 1) b.rect(x + 3, y - 4, 2, 2, C.white);
+  if (n > 2) b.rect(x + 6, y - 9, 3, 3, C.white);
+}
+
+// ---------------------------------------------------------------------------
+// Small icons for the right-click menu (12x12 grid)
+const ICONS = {
+  folder: { rows: ['............', ...FOLDER.map((r) => '.' + r), '...'], colors: FOLDER_C },
+  brain: { rows: ['............', ...BRAIN.map((r) => '.' + r)], colors: BRAIN_C },
+  terminal: {
+    rows: [
+      'kkkkkkkkkkkk',
+      'krrkkkkkkkkk',
+      'kkkkkkkkkkkk',
+      'kddddddddddk',
+      'kdGddddddddk',
+      'kddGdddddddk',
+      'kdGddddddddk',
+      'kddddGGGdddk',
+      'kddddddddddk',
+      'kkkkkkkkkkkk',
+    ],
+    colors: { k: '#3A4049', r: C.body, d: '#15181C', G: C.green },
+  },
+  sparkle: {
+    rows: [
+      '.....O......',
+      '.....O......',
+      '..O..O..O...',
+      '...O.O.O....',
+      '....OOO.....',
+      'OOOOOOOOOOO.',
+      '....OOO.....',
+      '...O.O.O....',
+      '..O..O..O...',
+      '.....O......',
+      '.....O......',
+    ],
+    colors: { O: C.body },
+  },
+  play: {
+    rows: ['W.......', 'WWW.....', 'WWWWW...', 'WWWWWWW.', 'WWWWWWWW', 'WWWWWWW.', 'WWWWW...', 'WWW.....', 'W.......'],
+    colors: { W: C.white },
+  },
+  chest: {
+    rows: [
+      '.bbbbbbbbbb.',
+      'bBBBBBBBBBBb',
+      'bBBBBBBBBBBb',
+      'yyyyyyyyyyyy',
+      'bBBBByyBBBBb',
+      'bBBBByyBBBBb',
+      'bBBBBBBBBBBb',
+      'bbbbbbbbbbbb',
+    ],
+    colors: { b: '#5A3820', B: '#8B5A2B', y: '#F4C142' },
+  },
+  stop: {
+    rows: ['..........', '.RRRRRRRR.', '.RrrrrrrR.', '.RrrrrrrR.', '.RrrrrrrR.', '.RrrrrrrR.', '.RrrrrrrR.', '.RRRRRRRR.'],
+    colors: { R: '#B73A3A', r: '#E35D5D' },
+  },
+  quit: {
+    rows: ['.....W.....', '..W..W..W..', '.W...W...W.', 'W....W....W', 'W.........W', 'W.........W', '.W.......W.', '..WWWWWWW..'],
+    colors: { W: '#E35D5D' },
+  },
+};
+
+function drawIcon(canvas, name, s = 3) {
+  const b = new PixelBuffer(14, 14);
+  b.clear();
+  if (name === 'gear') drawGear(b, 7, 7, 0, 5);
+  else {
+    const ic = ICONS[name];
+    const w = Math.max(...ic.rows.map((r) => r.length));
+    b.sprite(ic.rows, Math.floor((14 - w) / 2), Math.floor((14 - ic.rows.length) / 2), ic.colors);
+  }
+  canvas.width = 14 * s;
+  canvas.height = 14 * s;
+  b.render(canvas.getContext('2d'), s);
+}
+
+</script>
+<script>/* src/renderer/items.js */
+// Clawd's wardrobe: pixel accessories, how they unlock, and what he wears automatically
+// (season, French holidays, night, and the app you're using).
+
+const SLOTS = ['head', 'face', 'neck', 'hand', 'float', 'back'];
+const SLOT_NAMES = { head: 'Tête', face: 'Visage', neck: 'Cou', hand: 'Main', float: 'Au-dessus', back: 'Dos' };
+
+// rows: pixel art ('.' = empty), dy: offset from the anchor row, grip: pixel held in the hand
+// unlock: start | season:<s> | holiday:<h> | night | app:<category>
+const ITEMS = {
+  // ---------- starters ----------
+  sunglasses: {
+    name: 'Lunettes de soleil', slot: 'face', unlock: 'start', hint: 'Cadeau de bienvenue',
+    rows: ['kkkkkkkkkkkk', 'kwkk....kwkk', '.kk......kk.'],
+    colors: { k: '#1A1A1A', w: '#6C7A89' },
+  },
+  bowtie: {
+    name: 'Nœud papillon', slot: 'neck', unlock: 'start', hint: 'Cadeau de bienvenue',
+    rows: ['R...R', 'RRrRR', 'R...R'],
+    colors: { R: '#C8323C', r: '#8E1F28' },
+  },
+
+  // ---------- seasons ----------
+  beanie: {
+    name: 'Bonnet d’hiver', slot: 'head', unlock: 'season:winter', hint: 'Reviens en hiver ❄', dy: -5,
+    rows: ['.......WW.......', '......rrrr......', '....rrrrrrrr....', '..rrrrrrrrrrrr..', '.rrrrrrrrrrrrrr.', 'WWWWWWWWWWWWWWWW'],
+    colors: { r: '#C8323C', W: '#F2F2F2' },
+  },
+  scarf: {
+    name: 'Écharpe', slot: 'neck', unlock: 'season:winter', hint: 'Reviens en hiver ❄',
+    rows: ['rrrWWrrrWWrrrWWr', 'rrrWWrrrWWrrrWWr', '...........rW...', '...........Wr...', '...........rW...', '...........ff...'],
+    colors: { r: '#C8323C', W: '#F2F2F2', f: '#E8A0A0' },
+  },
+  flower: {
+    name: 'Fleur de printemps', slot: 'head', unlock: 'season:spring', hint: 'Reviens au printemps 🌸', dy: -4, dx: 4,
+    rows: ['.p.', 'pyp', '.p.', '.g.'],
+    colors: { p: '#FF9EC4', y: '#FFE066', g: '#4CAF50' },
+  },
+  strawhat: {
+    name: 'Chapeau de paille', slot: 'head', unlock: 'season:summer', hint: 'Reviens en été ☀', dy: -3,
+    rows: ['.....SSSSSSSS.....', '....SSSSSSSSSS....', '....rrrrrrrrrr....', 'SSSSSSSSSSSSSSSSSS'],
+    colors: { S: '#E8C873', r: '#C8323C' },
+  },
+  leaf: {
+    name: 'Feuille d’automne', slot: 'head', unlock: 'season:autumn', hint: 'Reviens en automne 🍂', dy: -5, dx: -3,
+    rows: ['...oo', '..ooo', '.oOo.', 'oOo..', 'b....'],
+    colors: { o: '#E07B2E', O: '#B4521E', b: '#6B4A2B' },
+  },
+
+  // ---------- holidays ----------
+  partyhat: {
+    name: 'Chapeau de fête', slot: 'head', unlock: 'holiday:newyear', hint: 'Le 31 décembre 🎉', dy: -7,
+    rows: ['....y....', '...ppp...', '...bbb...', '..ppppp..', '..bbbbb..', '.ppppppp.', 'bbbbbbbbb'],
+    colors: { p: '#FF6FB5', b: '#4FC3F7', y: '#FFE066' },
+  },
+  crown: {
+    name: 'Couronne des rois', slot: 'head', unlock: 'holiday:epiphany', hint: 'Le 6 janvier 👑', dy: -5,
+    rows: ['y...y...y', 'yy.yyy.yy', 'yyyyyyyyy', 'yRyyByyRy', 'yyyyyyyyy'],
+    colors: { y: '#F4C142', R: '#E35D5D', B: '#4FC3F7' },
+  },
+  hearts: {
+    name: 'Cœur flottant', slot: 'float', unlock: 'holiday:valentine', hint: 'Le 14 février 💖',
+    rows: ['.r.r.', 'rrrrr', 'rrrrr', '.rrr.', '..r..'],
+    colors: { r: '#FF5C8A' },
+  },
+  fish: {
+    name: 'Poisson d’avril', slot: 'back', unlock: 'holiday:aprilfools', hint: 'Le 1er avril 🐟',
+    rows: ['.bbbbb.b', 'bkbbbbbb', '.bbbbb.b'],
+    colors: { b: '#7EC8E3', k: '#2A1A13' },
+  },
+  bunny: {
+    name: 'Oreilles de lapin', slot: 'head', unlock: 'holiday:easter', hint: 'À Pâques 🐰', dy: -6,
+    rows: ['..WW....WW..', '.WPPW..WPPW.', '.WPPW..WPPW.', '.WPPW..WPPW.', '..WPW..WPW..', '..WW....WW..'],
+    colors: { W: '#FFFFFF', P: '#F7A8C0' },
+  },
+  muguet: {
+    name: 'Brin de muguet', slot: 'hand', unlock: 'holiday:mayday', hint: 'Le 1er mai 🌼', grip: [0, 4],
+    rows: ['...g.', '..gW.', '.g..W', 'g.W..', 'g....', 'g....'],
+    colors: { g: '#4CAF50', W: '#FFFFFF' },
+  },
+  guitar: {
+    name: 'Guitare', slot: 'hand', unlock: 'holiday:music', hint: 'Le 21 juin 🎸', grip: [3, 4],
+    rows: ['......kk', '.....kk.', '....bb..', '.oo.b...', 'oooo....', 'oOoo....', '.oo.....'],
+    colors: { o: '#D2691E', O: '#3A2A1A', b: '#8B5A2B', k: '#2A2F36' },
+  },
+  cockade: {
+    name: 'Cocarde tricolore', slot: 'neck', unlock: 'holiday:bastille', hint: 'Le 14 juillet 🇫🇷', dx: -4,
+    rows: ['.RRR.', 'RWWWR', 'RWBWR', 'RWWWR', '.RRR.'],
+    colors: { R: '#E1000F', W: '#FFFFFF', B: '#000091' },
+  },
+  witchhat: {
+    name: 'Chapeau de sorcière', slot: 'head', unlock: 'holiday:halloween', hint: 'Fin octobre 🎃', dy: -7,
+    rows: ['.........kk.......', '........kkk.......', '........kkk.......', '.......kkkk.......', '.......kkkkk......', '......kkkkkkk.....', '.....ooooooooo....', 'kkkkkkkkkkkkkkkkkk'],
+    colors: { k: '#3B2A4A', o: '#F08A24' },
+  },
+  pumpkin: {
+    name: 'Seau citrouille', slot: 'hand', unlock: 'holiday:halloween', hint: 'Fin octobre 🎃', grip: [0, 2],
+    rows: ['..g...', '.OOOO.', 'OkOOkO', 'OOOOOO', 'OkkkkO', '.OOOO.'],
+    colors: { O: '#F08A24', k: '#3A2410', g: '#4CAF50' },
+  },
+  santahat: {
+    name: 'Bonnet de Noël', slot: 'head', unlock: 'holiday:christmas', hint: 'En décembre 🎄', dy: -6,
+    rows: ['..............WW', '............rrWW', '..........rrrr..', '.......rrrrrrr..', '....rrrrrrrrrr..', '..rrrrrrrrrrrrr.', 'WWWWWWWWWWWWWWWW'],
+    colors: { r: '#D32F2F', W: '#F5F5F5' },
+  },
+  nightcap: {
+    name: 'Bonnet de nuit', slot: 'head', unlock: 'night', hint: 'Reste debout après 22h 🌙', dy: -6,
+    rows: ['..............YY', '............bbYY', '..........bbbb..', '.......bbbybbb..', '....bbbbbbbbbb..', '..bbybbbbbbbybb.', 'WWWWWWWWWWWWWWWW'],
+    colors: { b: '#3A5BA0', y: '#FFE066', Y: '#FFE066', W: '#DDE6F5' },
+  },
+
+  // ---------- unlocked by what you do ----------
+  diamond_helmet: {
+    // redrawn from the user's design (clawd.psd, 8x5 blocks -> 16x10, same colors)
+    name: 'Casque en diamant', slot: 'head', unlock: 'app:minecraft', hint: 'Lance Minecraft ⛏', dy: -3,
+    rows: [
+      '.mmmmmmmddddmmm.',
+      'mmmmmmmmddddmmmm',
+      'ddWWLLMMMMMMccdd',
+      'ddWLLLMMMMMMccdd',
+      'ddmmddLLccddmmdd',
+      'eemmddLLccddmmee',
+      'mm....PPcc....dd',
+      'me....PLcc....ed',
+      '......LLcc......',
+      '......LLcc......',
+    ],
+    colors: { m: '#00CCB4', d: '#00BFA0', e: '#00A88C', L: '#00F2D9', M: '#00F0C9', c: '#00E2D6', P: '#BDF0E7', W: '#ECECEC' },
+  },
+  diamond_pickaxe: {
+    name: 'Pioche en diamant', slot: 'hand', unlock: 'app:minecraft', hint: 'Lance Minecraft ⛏', grip: [4, 5],
+    rows: ['..DDDDD..', '.D..b..D.', 'D...b...D', '....b....', '....b....', '....b....', '....b....'],
+    colors: { D: '#5DE0D8', b: '#8B5A2B' },
+  },
+  pc_head: {
+    name: 'PC sur la tête', slot: 'head', unlock: 'app:code', hint: 'Ouvre VS Code (ou un éditeur de code) 💻', dy: -8,
+    rows: ['kkkkkkkkkk', 'kBBBBBBBBk', 'kBwBBBBBBk', 'kBBggBBBBk', 'kBwBBByBBk', 'kBBBBBBBBk', 'kkkkkkkkkk', '...kkkk...'],
+    colors: { k: '#3A3F47', B: '#1E5FA8', w: '#FFFFFF', g: '#7DD87A', y: '#F4C142' },
+  },
+  headset: {
+    name: 'Casque gamer', slot: 'head', unlock: 'app:discord', hint: 'Va sur Discord 🎧', dy: -2,
+    rows: ['....kkkkkkkkkkkk....', '...kPPPPPPPPPPPPk...', '..kk............kk..', 'pPP..............PPp', 'pPP..............PPp', 'pPP..............PPp', 'pPP..............PPp', '.kk..............pp.', '..kkkkkgg...........'],
+    colors: { k: '#23272A', P: '#5865F2', p: '#3C45A5', g: '#9AA3AD' },
+  },
+  controller: {
+    name: 'Manette', slot: 'hand', unlock: 'app:steam', hint: 'Ouvre Steam 🎮', grip: [0, 2],
+    rows: ['.kkkkkk.', 'kwkkkkRk', 'wwwkkGkB', 'kwkkkkYk', '.kk..kk.'],
+    colors: { k: '#2A2F36', w: '#9AA3AD', R: '#E35D5D', G: '#7DD87A', B: '#4FC3F7', Y: '#F4C142' },
+  },
+  cowboy_hat: {
+    name: 'Chapeau de cowboy', slot: 'head', unlock: 'app:rdr2', hint: 'Joue à Red Dead Redemption 2 🤠', dy: -3,
+    rows: ['.....bbbbbbbb.....', '....bbbbbbbbbb....', 'b...BBBBBBBBBB...b', 'bbbbbbbbbbbbbbbbbb'],
+    colors: { b: '#8B5A2B', B: '#4A2E14' },
+  },
+  race_helmet: {
+    name: 'Casque de course', slot: 'head', unlock: 'app:forza', hint: 'Joue à Forza 🏎', dy: -4,
+    rows: ['....RRRRWWRRRR....', '..RRRRRRWWRRRRRR..', '.RRRRRRRWWRRRRRRR.', 'RRRRRRRRWWRRRRRRRR', 'RRVvVVVVVVVVVVVVRR', 'RRr............rRR', 'RR..............RR', '.R..............R.'],
+    colors: { R: '#D32F2F', W: '#FFFFFF', V: '#263238', v: '#78909C', r: '#9A1F1F' },
+  },
+  gold_chain: {
+    name: 'Chaîne en or', slot: 'neck', unlock: 'app:gta', hint: 'Joue à GTA / FiveM 😎',
+    rows: ['y..............y', '.y............y.', '..y..........y..', '...yy......yy...', '.....yyyyyy.....', '.......YY.......'],
+    colors: { y: '#F4C142', Y: '#FFE38A' },
+  },
+  clapper: {
+    name: 'Clap de cinéma', slot: 'hand', unlock: 'app:resolve', hint: 'Monte une vidéo dans DaVinci Resolve 🎬', grip: [0, 3],
+    rows: ['kWkWkWk', 'WkWkWkW', 'kkkkkkk', 'kwwwwwk', 'kwwwwwk', 'kkkkkkk'],
+    colors: { k: '#2A2F36', W: '#FFFFFF', w: '#9AA3AD' },
+  },
+  beret: {
+    name: 'Béret d’artiste', slot: 'head', unlock: 'app:photoshop', hint: 'Ouvre Photoshop 🎨', dy: -4, dx: -2,
+    rows: ['........kk......', '...BBhhBBBBBB...', '.BBhBBBBBBBBBBB.', 'BBBBBBBBBBBBBBBB', 'BBBBbbbbbbbbbbb.', 'BBb.............'],
+    colors: { B: '#C62828', h: '#EF6C6C', b: '#8E1C1C', k: '#8E1C1C' },
+  },
+  paintbrush: {
+    name: 'Pinceau', slot: 'hand', unlock: 'app:photoshop', hint: 'Ouvre Photoshop 🎨', grip: [1, 4],
+    rows: ['.....BB', '....BB.', '...ss..', '..hh...', '.hh....', 'hh.....'],
+    colors: { B: '#31A8FF', s: '#C9D3DD', h: '#8B5A2B' },
+  },
+  plumbob: {
+    name: 'Plumbob', slot: 'float', unlock: 'app:sims', hint: 'Joue aux Sims 4 💚',
+    rows: ['..G..', '.GGg.', 'GGGgg', '.GGg.', '.GGg.', '..G..'],
+    colors: { G: '#2ECC40', g: '#1E9E2E' },
+  },
+  hardhat: {
+    name: 'Casque de chantier', slot: 'head', unlock: 'app:builder', hint: 'Construis dans Unity, Roblox Studio, Blockbench… 🏗', dy: -4,
+    rows: ['.......YYYYYY.......', '.....YwYYyyYYYY.....', '....YYYYYyyYYYYY....', '...YYYYYYyyYYYYYY...', 'dddddddddddddddddddd'],
+    colors: { Y: '#F9C23C', y: '#FFE38A', w: '#FFFFFF', d: '#C98E1C' },
+  },
+  popcorn: {
+    name: 'Popcorn', slot: 'hand', unlock: 'app:video', hint: 'Regarde un site de streaming ou une vidéo de plus de 15 min 🍿', grip: [0, 3],
+    rows: ['.wywy.', 'wywywy', 'RWRWRW', 'RWRWRW', '.RWRW.'],
+    colors: { w: '#FFF6D5', y: '#FFD54F', R: '#E53935', W: '#FFFFFF' },
+  },
+  headphones: {
+    name: 'Casque audio', slot: 'head', unlock: 'app:music', hint: 'Écoute de la musique (Spotify, Deezer…) 🎶', dy: -2,
+    rows: ['....kkkkkkkkkkkk....', '...kRRRRRRRRRRRRk...', '..kk............kk..', '.rRR............RRr.', 'rRhR............RhRr', 'rRRR............RRRr', 'rRRR............RRRr', '.rr..............rr.'],
+    colors: { k: '#2A2F36', R: '#E53935', r: '#9E1F1C', h: '#FF8A80' },
+  },
+  mic: {
+    name: 'Micro', slot: 'hand', unlock: 'app:voice', hint: 'Utilise ton micro (Voicemod, OBS, Mic FX…) 🎤', grip: [1, 4],
+    rows: ['.gg.', 'gGGg', '.gg.', '.kk.', '.kk.', '.kk.'],
+    colors: { g: '#9AA3AD', G: '#5F6873', k: '#2A2F36' },
+  },
+  astronaut: {
+    name: 'Casque d’astronaute', slot: 'head', unlock: 'app:space', hint: 'Lance Universe Sandbox 🚀', dy: -5,
+    rows: ['.............R....', '.....WWWWWWWWk....', '...WWWWWWWWWWWW...', '..WWWwWWWWWWWWWW..', '.WWWWWWWWWWWWWWWW.', 'WWGGGGGGGGGGGGGGWW', 'WWgGGGGGGGGGGGGgWW', 'WWW............WWW', 'WWW............WWW', '.WW............WW.'],
+    colors: { W: '#ECEFF1', w: '#FFFFFF', G: '#F4C142', g: '#C99A2E', k: '#9AA3AD', R: '#FF5252' },
+  },
+  robot_antenna: {
+    name: 'Antennes de robot', slot: 'head', unlock: 'app:ai', hint: 'Discute avec une IA (Claude, Ollama…) 🤖', dy: -3,
+    rows: ['R........R', '.k......k.', '..k....k..'],
+    colors: { R: '#FF5252', k: '#9AA3AD' },
+  },
+  pixel_shades: {
+    name: 'Lunettes de hacker', slot: 'face', unlock: 'app:terminal', hint: 'Ouvre un terminal 😎',
+    rows: ['kkkkkkkkkkkkkk', '.kwwk....kwwk.', '.kkkk....kkkk.'],
+    colors: { k: '#111111', w: '#FFFFFF' },
+  },
+  tie: {
+    name: 'Cravate', slot: 'neck', unlock: 'app:office', hint: 'Ouvre Word, Excel ou PowerPoint 👔',
+    rows: ['wNNw', '.NN.', '.NN.', 'NNNN', '.NN.'],
+    colors: { N: '#283593', w: '#FFFFFF' },
+  },
+  halo: {
+    name: 'Auréole', slot: 'float', unlock: 'app:worldbox', hint: 'Joue à WorldBox 😇', dy: -7,
+    rows: ['..yyyyyy..', 'yy......yy', '..yyyyyy..'],
+    colors: { y: '#FFE066' },
+  },
+  snake: {
+    name: 'Serpent Python', slot: 'neck', unlock: 'app:python', hint: 'Lance un script Python 🐍',
+    rows: ['gGgGgGgGgGgGgGgG', '.............GgG', '.............gkg', '..............r.'],
+    colors: { g: '#4CAF50', G: '#2E7D32', k: '#111111', r: '#E53935' },
+  },
+  detective_hat: {
+    name: 'Chapeau de détective', slot: 'head', unlock: 'app:privacy', hint: 'Navigue incognito (Tor, Proton VPN, Nmap…) 🕵', dy: -5,
+    rows: ['........kk........', '.....bBbBbBbB.....', '....BbBbBbBbBb....', '...bBbBbBbBbBbB...', 'bbbBbBbBbBbBbBbbbb', 'bb.b..........b.bb', '...b..........b...'],
+    colors: { b: '#7A5A30', B: '#A9875A', k: '#5A4024' },
+  },
+
+  // ---------- achievements ----------
+  heart_glasses: {
+    name: 'Lunettes cœur', slot: 'face', unlock: 'stat:pets:50', hint: 'Caresse-le 50 fois 💕', dy: -2,
+    // hollow at the eyes so he can still look around (and blink) through the hearts
+    rows: ['.rr..rr..rr..rr.', 'rpprrpprrpprrppr', 'rpp..pprrpp..ppr', '.rp..pr..rp..pr.', '..r..r....r..r..', '...rr......rr...'],
+    colors: { r: '#FF5C8A', p: '#FFB3C8' },
+  },
+  propeller_cap: {
+    name: 'Casquette à hélice', slot: 'head', unlock: 'stat:shakes:10', hint: 'Secoue-le 10 fois (pauvre de lui) 🌀', dy: -5,
+    frames: [
+      ['..yyyyy.yyyyy...', '.......kk.......', '.....RRYYBB.....', '...RRRRYYBBBB...', '..RRRRRYYBBBBB..', 'GGGGGGGGGGGGGGGG'],
+      ['......yyyy......', '.......kk.......', '.....RRYYBB.....', '...RRRRYYBBBB...', '..RRRRRYYBBBBB..', 'GGGGGGGGGGGGGGGG'],
+    ],
+    colors: { y: '#FFE066', k: '#5F6873', R: '#E53935', Y: '#FDD835', B: '#1E88E5', G: '#43A047' },
+  },
+  portal_gun: {
+    name: 'Pistolet à portails', slot: 'hand', unlock: 'stat:stunts:10', hint: 'Regarde 10 cascades (portail, fusée…) 🌀', grip: [2, 3],
+    rows: ['..WWWWW..', '.WWbbbWWc', 'WWWWWWWWc', '..kk.....', '..kk.....'],
+    colors: { W: '#ECEFF1', b: '#9AA3AD', k: '#5F6873', c: '#56C8FF' },
+  },
+  wizard_hat: {
+    name: 'Chapeau de magicien', slot: 'head', unlock: 'stat:tasks:10', hint: 'Termine 10 tâches avec Clawd 🪄', dy: -8,
+    rows: ['.........pp.....', '........ppp.....', '.......pppy.....', '......ppppp.....', '.....pppyppp....', '....ppppppppp...', '...pppypppppppp.', '..YYYYYYYYYYYY..', 'pppppppppppppppp'],
+    colors: { p: '#5E35B1', y: '#FFE066', Y: '#FFC107' },
+  },
+  hero_cape: {
+    // drawn *behind* him (under layer): shows around his body and between his legs
+    name: 'Cape de héros', slot: 'back', unlock: 'stat:tasks:50', hint: 'Termine 50 tâches avec Clawd 🦸', ax: -4, ay: 2, layer: 'under',
+    rows: [
+      '...RrrrrrrrrrrrrrrrR...',
+      '..RrrrrrrrrrrrrrrrrrR..',
+      '.RrrrrrrrrrrrrrrrrrrrR.',
+      '.RrrrrrrrrrrrrrrrrrrrR.',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrrrrrrrrrrrrrrrrrrrrrR',
+      'RrRrRrRrRrRrRrRrRrRrRrR',
+      'R.R.R.R.R.R.R.R.R.R.R.R',
+    ],
+    colors: { r: '#C62828', R: '#7A1414' },
+  },
+  medal: {
+    name: 'Médaille de fidélité', slot: 'neck', unlock: 'stat:days:7', hint: 'Retrouve Clawd 7 jours différents 🏅',
+    rows: ['b....b', '.b..b.', '..bb..', '.yyyy.', 'yyYYyy', '.yyyy.'],
+    colors: { b: '#1E88E5', y: '#F4C142', Y: '#FFE38A' },
+  },
+  sleep_mask: {
+    name: 'Masque de nuit', slot: 'face', unlock: 'nightowl', hint: 'Sois sur ton PC entre 2 h et 5 h du matin 🦉', dx: 0,
+    rows: ['bbbbbbbbbbbbbb', 'bbwwwbbbbwwwbb', '.bbbbbbbbbbbb.'],
+    colors: { b: '#3949AB', w: '#FFFFFF' },
+  },
+  glasses_3d: {
+    name: 'Lunettes 3D', slot: 'face', unlock: 'stat:longsession:1', hint: 'Passe 2 h d’affilée sur ton PC avec lui 🕶',
+    rows: ['wwwwwwwwwwww', 'wRRRw..wBBBw', 'wwwww..wwwww'],
+    colors: { w: '#FFFFFF', R: '#E53935', B: '#1E88E5' },
+  },
+};
+
+// ---------- what he wears on his own ----------
+const SEASON_OUTFIT = {
+  winter: { head: 'beanie', neck: 'scarf' },
+  spring: { head: 'flower' },
+  summer: { head: 'strawhat' },
+  autumn: { head: 'leaf' },
+};
+const HOLIDAY_OUTFIT = {
+  newyear: { head: 'partyhat' },
+  epiphany: { head: 'crown' },
+  valentine: { float: 'hearts' },
+  aprilfools: { back: 'fish' },
+  easter: { head: 'bunny' },
+  mayday: { hand: 'muguet' },
+  music: { hand: 'guitar' },
+  bastille: { neck: 'cockade' },
+  halloween: { head: 'witchhat', hand: 'pumpkin' },
+  christmas: { head: 'santahat', neck: 'scarf' },
+};
+const APP_OUTFIT = {
+  minecraft: { head: 'diamond_helmet', hand: 'diamond_pickaxe' },
+  code: { head: 'pc_head' },
+  discord: { head: 'headset' },
+  steam: { hand: 'controller' },
+  rdr2: { head: 'cowboy_hat', hand: 'controller' },
+  forza: { head: 'race_helmet', hand: 'controller' },
+  gta: { neck: 'gold_chain', hand: 'controller' },
+  resolve: { hand: 'clapper' },
+  photoshop: { head: 'beret', hand: 'paintbrush' },
+  sims: { float: 'plumbob' },
+  builder: { head: 'hardhat' },
+  video: { hand: 'popcorn' },
+  music: { head: 'headphones' },
+  voice: { hand: 'mic' },
+  space: { head: 'astronaut' },
+  ai: { head: 'robot_antenna' },
+  terminal: { face: 'pixel_shades' },
+  office: { neck: 'tie' },
+  worldbox: { float: 'halo' },
+  python: { neck: 'snake' },
+  privacy: { head: 'detective_hat' },
+};
+
+const HOLIDAY_NAMES = {
+  newyear: 'Bonne année ! 🎉',
+  epiphany: 'C’est l’Épiphanie, une part de galette ? 👑',
+  valentine: 'Joyeuse Saint-Valentin 💖',
+  aprilfools: 'Poisson d’avril ! 🐟',
+  easter: 'Joyeuses Pâques 🐰',
+  mayday: 'Bon 1er mai, un brin de muguet ? 🌼',
+  music: 'Bonne fête de la musique 🎸',
+  bastille: 'Bonne fête nationale 🇫🇷',
+  halloween: 'Joyeux Halloween 🎃',
+  christmas: 'Bientôt Noël 🎄',
+};
+
+function easterSunday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+
+const SEASON_FRESH_DAYS = 7; // he wears the season's outfit only during its first week
+const FESTIVE_LEAD_DAYS = 14; // holiday items show up (and unlock) two weeks early
+
+// [id, start month, start day, end month, end day] — easter is computed per year
+const HOLIDAY_DATES = [
+  ['newyear', 12, 31, 1, 1],
+  ['epiphany', 1, 6, 1, 6],
+  ['valentine', 2, 14, 2, 14],
+  ['aprilfools', 4, 1, 4, 1],
+  ['mayday', 5, 1, 5, 1],
+  ['music', 6, 21, 6, 21],
+  ['bastille', 7, 14, 7, 14],
+  ['halloween', 10, 24, 11, 1],
+  ['christmas', 12, 1, 12, 26],
+];
+const SEASON_STARTS = [['spring', 3, 20], ['summer', 6, 21], ['autumn', 9, 22], ['winter', 12, 21]];
+const DAY = 86400000;
+
+function calendar(d = new Date()) {
+  const today = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const y = today.getFullYear();
+
+  // latest season start on or before today
+  let season = 'winter', seasonStart = new Date(y - 1, 11, 21);
+  for (const [s, m, day] of SEASON_STARTS) {
+    const start = new Date(y, m - 1, day);
+    if (start <= today) (season = s), (seasonStart = start);
+  }
+  const seasonFresh = (today - seasonStart) / DAY < SEASON_FRESH_DAYS;
+
+  // holidays (today) and festive (today or coming within the lead window), nearest first
+  const holidays = [];
+  const festive = [];
+  for (const yy of [y - 1, y, y + 1]) {
+    const e = easterSunday(yy);
+    const ranges = HOLIDAY_DATES.map(([id, m1, d1, m2, d2]) => [id, new Date(yy, m1 - 1, d1), new Date(m2 < m1 ? yy + 1 : yy, m2 - 1, d2)]);
+    ranges.push(['easter', new Date(e - DAY), new Date(+e + DAY)]);
+    for (const [id, start, end] of ranges) {
+      if (today > end) continue;
+      const until = (start - today) / DAY; // <= 0 when it's on
+      if (until <= 0) holidays.push(id);
+      if (until <= FESTIVE_LEAD_DAYS) festive.push([id, Math.max(0, Math.round(until))]);
+    }
+  }
+  festive.sort((a, b) => a[1] - b[1]);
+  const h = d.getHours();
+  return {
+    season,
+    seasonFresh,
+    holidays: [...new Set(holidays)],
+    festive: [...new Set(festive.map((f) => f[0]))],
+    daysUntil: Object.fromEntries(festive.reverse()),
+    night: h >= 22 || h < 6,
+    hour: h,
+  };
+}
+
+// ---------- drawing ----------
+function itemSize(it) {
+  const rows = it.rows || it.frames[0];
+  return { w: Math.max(...rows.map((r) => r.length)), h: rows.length };
+}
+
+// draws every equipped accessory on Clawd. g = what drawClawd returned, p = the pose
+function drawOutfit(b, g, p, outfit, now) {
+  for (const slot of ['back', 'neck', 'face', 'head', 'hand', 'float']) {
+    let id = outfit?.[slot];
+    if (slot === 'hand' && p.forceHand) id = p.forceHand;
+    if (!id) continue;
+    if (slot === 'hand' && (p.handsFull || g.armR.kind === 'none')) continue;
+    if (slot === 'face' && p.noFace) continue;
+    const it = ITEMS[id];
+    if (!it) continue;
+    const rows = it.frames ? it.frames[Math.floor(now / 110) % it.frames.length] : it.rows;
+    const { w, h } = itemSize(it);
+    const cx = g.L + 8 - Math.floor(w / 2) + (it.dx || 0);
+    let x = cx;
+    let y;
+    if (it.ax != null) {
+      // placed relative to the body's top-left (e.g. a cape flaring out behind him)
+      b.sprite(rows, g.L + it.ax, g.top + it.ay, it.colors, it.layer);
+      continue;
+    }
+    if (slot === 'head') y = g.top + (it.dy ?? -h);
+    else if (slot === 'face') {
+      x += g.lx;
+      y = g.top + 3 + g.ly + (it.dy || 0);
+    } else if (slot === 'neck') y = g.top + 7 + (it.dy || 0); // just under the eyes
+    else if (slot === 'back') {
+      x = g.L + 1;
+      y = g.top + 7;
+    } else if (slot === 'hand') {
+      const [gx, gy] = it.grip || [0, 0];
+      x = g.armR.x + 3 - gx;
+      y = g.armR.y - gy;
+    } else {
+      y = g.top + (it.dy ?? -h - 3) + Math.round(Math.sin(now / 400));
+    }
+    b.sprite(rows, x, y, it.colors);
+  }
+}
+
+// an item on its own (inventory tiles, "item get" moment); locked = grey silhouette
+function drawItemIcon(canvas, id, s = 3, locked = false) {
+  const it = ITEMS[id];
+  const { w, h } = itemSize(it);
+  const n = Math.max(w, h) + 2;
+  const b = new PixelBuffer(n, n);
+  b.clear();
+  const colors = locked ? Object.fromEntries(Object.keys(it.colors).map((k) => [k, '#B9AE9A'])) : it.colors;
+  b.sprite(it.rows || it.frames[0], Math.floor((n - w) / 2), Math.floor((n - h) / 2), colors);
+  canvas.width = canvas.height = n * s;
+  b.render(canvas.getContext('2d'), s);
+}
+
+</script>
+<script>/* src/renderer/pet.js */
+// Clawd's behaviour: picks a state, turns it into a pose + props + particles, draws at ~30fps.
+
+// little things he does on his own when idle (ms)
+const FIDGETS = { stretch: 3000, dance: 4000, juggle: 4600, coffee: 5200, book: 6000, sneeze: 2600, trip: 4600, fly: 4800, phone: 5000 };
+// extra ones that only show up when you're in the matching app (see life.js)
+const CONTEXT_FIDGETS = { mine: 5000, hack: 4500, gamepad: 4500, watch: 6000 };
+// "how often" settings -> multiplier on the waiting time
+const FREQ = { souvent: 0.6, normal: 1, rare: 2.5, 'tres-rare': 6 };
+
+// which work animation goes with which Claude Code tool
+const WORK_KINDS = {
+  Bash: 'terminal',
+  PowerShell: 'terminal',
+  Read: 'search',
+  Grep: 'search',
+  Glob: 'search',
+  Edit: 'write',
+  Write: 'write',
+  MultiEdit: 'write',
+  NotebookEdit: 'write',
+  WebSearch: 'web',
+  WebFetch: 'web',
+  Task: 'clones',
+  Agent: 'clones',
+  TodoWrite: 'todo',
+};
+
+class Pet {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.buf = new PixelBuffer(GW, GH);
+    this.scale = 5;
+
+    this.agentState = 'idle'; // idle | thinking | working | talking | waiting
+    this.workKind = 'laptop';
+    this.thinkKind = 'dots';
+    this.action = null; // folder | gear | brain | menu
+    this.dragging = false;
+    this.reaction = null; // { name, start, until }
+    this.sleeping = false;
+    this.walk = null; // { dir, until }
+    this.fidget = null; // { name, until }
+    this.portal = null; // { state, side } while the portal stunt runs
+    this.hidden = false; // the stage overlay is drawing him
+    this.effort = 3; // 1..5, drives the brain glow
+    this.outfit = {}; // slot -> item id (see items.js)
+    this.itemGet = null; // item shown during the "item get!" moment
+    this.perched = false; // sitting on top of a window
+    this.quiet = false; // something is fullscreen: stay calm
+    this.extraFidgets = []; // context fidgets for the current app
+    this.nausea = 0; // goes up when you shake him while holding him
+
+    this.wander = true;
+    this.fidgets = true;
+    this.portals = true;
+    this.animFactor = 1; // idle animations: bigger = rarer
+    this.interFactor = 1; // stunts (portals, window jumps, noticing windows): bigger = rarer
+    this.afkMs = 60000;
+    this.busyUI = () => false; // set by ui.js: true while a panel / prompt / menu is open
+    this.onPortal = null; // set by ui.js: starts the portal stunt
+    this.onPerch = null; // set by life.js: hop onto the active window
+    this.canPerch = () => false;
+
+    this.lastActive = performance.now();
+    this.nextBlink = 0;
+    this.blinkUntil = 0;
+    this.look = [0, 0];
+    this.nextLook = 0;
+    this.mouseLook = null;
+    this.nextWander = performance.now() + 8000;
+    this.nextFidget = performance.now() + 6000;
+    this.nextStunt = performance.now() + 30000;
+    this.walkAcc = 0;
+    this.particles = [];
+    this.nextFx = 0;
+    this.stateName = 'idle';
+    this.stateStart = 0;
+    this.flags = {};
+    this.lastFrame = performance.now();
+    this.lastRender = 0;
+
+    this.setScale(5);
+    requestAnimationFrame((t) => this.loop(t));
+  }
+
+  setScale(s) {
+    this.scale = s;
+    this.canvas.width = GW * s;
+    this.canvas.height = GH * s;
+    this.canvas.style.width = GW * s + 'px';
+    this.canvas.style.height = GH * s + 'px';
+  }
+
+  // ---- inputs ---------------------------------------------------------------
+  poke() {
+    this.lastActive = performance.now();
+    if (this.sleeping) {
+      this.sleeping = false;
+      this.react('startle', 700);
+    }
+  }
+  react(name, ms = 1200) {
+    const now = performance.now();
+    this.reaction = { name, start: now, until: now + ms };
+    if (name === 'happy' || name === 'launch') this.burst(STAR_COLORS, 8);
+    if (name === 'error') this.burst(['#8A8A8A', '#B0B0B0'], 6, 'smoke');
+  }
+  setAgentState(s, tool) {
+    if (s !== 'idle') {
+      this.poke();
+      this.fidget = null;
+    }
+    if (s === 'thinking' && this.agentState !== 'thinking') {
+      this.thinkKind = ['dots', 'pace', 'chin'][Math.floor(Math.random() * 3)];
+    }
+    if (s === 'working' && tool) this.workKind = WORK_KINDS[tool] || 'laptop';
+    this.agentState = s;
+  }
+  startFidget(name) {
+    const now = performance.now();
+    this.nextFidget = now + (9000 + Math.random() * 14000) * this.animFactor;
+    if (!name) {
+      const pool = [...Object.keys(FIDGETS), ...this.extraFidgets];
+      name = pool[Math.floor(Math.random() * pool.length)];
+    }
+    this.fidget = { name, until: now + (FIDGETS[name] || CONTEXT_FIDGETS[name] || 4000) };
+  }
+
+  // the big ones (portals, jumping on a window) run on their own, slower clock
+  startStunt() {
+    this.nextStunt = performance.now() + (45000 + Math.random() * 55000) * this.interFactor;
+    const stunts = [];
+    if (this.portals && this.onPortal && !this.perched) stunts.push('portal');
+    if (this.canPerch()) stunts.push('perch');
+    const s = stunts[Math.floor(Math.random() * stunts.length)];
+    if (s === 'portal') this.onPortal();
+    if (s === 'perch') this.onPerch?.();
+  }
+  hit(clientX, clientY) {
+    const r = this.canvas.getBoundingClientRect();
+    const gx = Math.floor((clientX - r.left) / this.scale);
+    const gy = Math.floor((clientY - r.top) / this.scale);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.buf.filled(gx + dx, gy + dy)) return true;
+    return false;
+  }
+  lookAt(clientX, clientY) {
+    if (clientX == null) return (this.mouseLook = null);
+    const r = this.canvas.getBoundingClientRect();
+    const dx = clientX - (r.left + r.width / 2);
+    const dy = clientY - (r.top + r.height * 0.6);
+    this.mouseLook = [Math.abs(dx) < 30 ? 0 : Math.sign(dx), dy < -60 ? -1 : 0];
+  }
+
+  // ---- state machine ---------------------------------------------------------
+  currentState(now) {
+    if (this.dragging) return 'drag';
+    if (this.portal) return this.portal.state;
+    if (this.reaction && now < this.reaction.until) return this.reaction.name;
+    this.reaction = null;
+    if (this.agentState === 'waiting') return 'waiting';
+    if (this.action) return this.action;
+    if (this.agentState === 'thinking') return this.thinkKind === 'dots' ? 'thinking' : `think-${this.thinkKind}`;
+    if (this.agentState === 'working') return this.workKind === 'laptop' ? 'working' : `work-${this.workKind}`;
+    if (this.agentState !== 'idle') return this.agentState;
+    if (this.fidget) {
+      if (now < this.fidget.until) return this.fidget.name;
+      this.fidget = null;
+    }
+    if (this.walk) return 'walk';
+    if (this.sleeping) return 'sleep';
+    return 'idle';
+  }
+
+  update(now, dt) {
+    if (this.fidget && (this.busyUI() || this.dragging)) this.fidget = null;
+    const st = this.currentState(now);
+    if (st !== this.stateName) {
+      this.stateName = st;
+      this.stateStart = now;
+      this.flags = {};
+    }
+
+    // falling asleep / wandering / fidgeting only when nothing else is going on
+    const free = st === 'idle' && !this.busyUI();
+    if (free && now - this.lastActive > this.afkMs) this.sleeping = true;
+    if (free && !this.quiet && !this.sleeping && now > this.nextStunt) this.startStunt();
+    if (free && this.fidgets && !this.quiet && !this.sleeping && now > this.nextFidget) this.startFidget();
+    if (free && this.wander && !this.quiet && !this.perched && !this.sleeping && !this.fidget && now > this.nextWander) {
+      this.walk = { dir: Math.random() < 0.5 ? -1 : 1, until: now + 1500 + Math.random() * 2500 };
+      this.nextWander = now + (9000 + Math.random() * 14000) * this.animFactor;
+    }
+    if (this.walk) {
+      if (now > this.walk.until || this.agentState !== 'idle' || this.action || this.dragging || this.portal || this.busyUI()) {
+        this.walk = null;
+      } else {
+        this.walkAcc += this.walk.dir * 26 * (dt / 1000);
+        const step = Math.trunc(this.walkAcc);
+        if (step) {
+          this.walkAcc -= step;
+          const w = this.walk;
+          window.api.moveBy(step, 0).then((r) => {
+            if (r.clamped && this.walk === w) w.dir *= -1;
+          });
+        }
+      }
+    }
+
+    // one-shot effects
+    const t = now - this.stateStart;
+    if (st === 'sneeze' && t > 1250 && !this.flags.sneezed) {
+      this.flags.sneezed = true;
+      for (let i = 0; i < 10; i++) {
+        this.particles.push({ kind: 'dot', x: 20, y: 21, vx: (Math.random() - 0.5) * 30, vy: Math.random() * 12 - 2, life: 500, color: i % 2 ? '#FFFFFF' : '#D8E6F0' });
+      }
+    }
+
+    // particles
+    for (const p of this.particles) {
+      if (p.g) p.vy += (p.g * dt) / 1000;
+      p.x += (p.vx * dt) / 1000;
+      p.y += (p.vy * dt) / 1000;
+      p.life -= dt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    if (now > this.nextFx) this.spawnFx(st, now);
+  }
+
+  spawnFx(st, now) {
+    const r = Math.random;
+    if (st === 'sleep') {
+      this.particles.push({ kind: 'z', x: 27, y: 10, vx: 2.2, vy: -2.4, life: 2600 });
+      this.nextFx = now + 1400;
+    } else if (st === 'working' || st === 'portal-code') {
+      // little bits of code puffing out of Clawd's head
+      const x = 14 + r() * 10;
+      this.particles.push({ kind: 'code', x, y: 11, vx: (x - 19) * 0.6, vy: -6, life: 900, len: (1 + r() * 3) | 0, color: r() < 0.7 ? C.green : C.yellow });
+      this.nextFx = now + 160;
+    } else if (st === 'work-clones') {
+      const x = r() < 0.5 ? 3 + r() * 6 : 31 + r() * 6;
+      this.particles.push({ kind: 'code', x, y: 19, vx: 0, vy: -6, life: 700, len: (1 + r() * 2) | 0, color: C.green });
+      this.nextFx = now + 200;
+    } else if (st === 'brain') {
+      const a = r() * Math.PI * 2;
+      const n = this.effort;
+      this.particles.push({ kind: 'dot', x: 20 + Math.cos(a) * 8, y: 5 + Math.sin(a) * 5, vx: 0, vy: -2, life: 500 + n * 120, color: n >= 4 ? C.yellow : C.pink });
+      this.nextFx = now + 420 - n * 70;
+    } else if (st === 'gear') {
+      if (r() < 0.5) this.particles.push({ kind: 'dot', x: 20 + (r() - 0.5) * 12, y: 3 + r() * 6, vx: (r() - 0.5) * 8, vy: -4, life: 350, color: C.yellow });
+      this.nextFx = now + 180;
+    } else if (st === 'dance') {
+      const colors = [C.blue, C.pink, C.yellow];
+      this.particles.push({ kind: 'note', x: 14 + r() * 12, y: 8, vx: (r() - 0.5) * 4, vy: -5, life: 1300, color: colors[(r() * 3) | 0] });
+      this.nextFx = now + 450;
+    } else if (st === 'coffee') {
+      this.particles.push({ kind: 'dot', x: 31 + r() * 3, y: 13, vx: (r() - 0.5) * 2, vy: -5, life: 800, color: '#E6E6E6' });
+      this.nextFx = now + 220;
+    } else if (st === 'mine') {
+      // chunks of block flying off at each strike
+      const cols = ['#8B5A2B', '#8A8A8A', '#5DBB63', '#6B4A2B'];
+      for (let i = 0; i < 4; i++) {
+        this.particles.push({ kind: 'block', x: 31 + r() * 3, y: 24, vx: 4 + r() * 10, vy: -10 - r() * 8, g: 40, life: 700, color: cols[(r() * 4) | 0] });
+      }
+      this.nextFx = now + 520;
+    } else if (st === 'hack') {
+      const x = 14 + r() * 10;
+      this.particles.push({ kind: 'code', x, y: 11, vx: (x - 19) * 0.6, vy: -6, life: 800, len: (1 + r() * 3) | 0, color: C.green });
+      this.nextFx = now + 140;
+    } else if (st === 'watch') {
+      if (r() < 0.4) this.particles.push({ kind: 'dot', x: 30 + r() * 4, y: 17, vx: (r() - 0.5) * 6, vy: 2, g: 30, life: 600, color: '#FFF6D5' });
+      this.nextFx = now + 300;
+    } else if (st === 'purr') {
+      this.particles.push({ kind: 'heart', x: 14 + r() * 12, y: 10, vx: (r() - 0.5) * 4, vy: -6, life: 1000, color: '#FF5C8A' });
+      this.nextFx = now + 260;
+    } else {
+      this.nextFx = now + 300;
+    }
+  }
+
+  burst(colors, n, kind = 'dot') {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      this.particles.push({
+        kind,
+        x: 20 + Math.cos(a) * 9,
+        y: 16 + Math.sin(a) * 6,
+        vx: Math.cos(a) * 10,
+        vy: Math.sin(a) * 8 - 6,
+        life: 700,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
+  // ---- pose ------------------------------------------------------------------
+  pose(st, now) {
+    const t = now - this.stateStart;
+    const p = { eyes: 'open', look: [0, 0], armL: 'down', armR: 'down' };
+    const props = [];
+
+    // idle life: blinking + glancing around (or at the cursor)
+    if (now > this.nextBlink) {
+      this.blinkUntil = now + 130;
+      this.nextBlink = now + 2200 + Math.random() * 3500;
+    }
+    if (now > this.nextLook) {
+      const r = Math.random();
+      this.look = r < 0.5 ? [0, 0] : r < 0.75 ? [-1, 0] : [1, 0];
+      this.nextLook = now + 1500 + Math.random() * 3000;
+    }
+    const blink = now < this.blinkUntil;
+    const walkLegs = (ms) => [[0, 0, 0, 0], [1, 0, 1, 0], [0, 0, 0, 0], [0, 1, 0, 1]][Math.floor(now / ms) % 4];
+    const dizzyStars = (b, g, ox = 0) => {
+      for (let i = 0; i < 3; i++) {
+        const a = now / 230 + (i * 2 * Math.PI) / 3;
+        const x = Math.round(20 + ox + Math.cos(a) * 8);
+        const y = Math.round(g.top - 2 + Math.sin(a) * 2);
+        b.px(x, y, C.white, 'fx');
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) b.px(x + dx, y + dy, C.yellow, 'fx');
+      }
+    };
+
+    switch (st) {
+      case 'idle':
+        p.squash = Math.floor(now / 900) % 2;
+        p.look = this.mouseLook || this.look;
+        if (this.perched) {
+          // sitting on the window's edge, glancing down at what you're doing
+          p.legH = 2;
+          p.squash = 1 + (Math.floor(now / 1100) % 2);
+          if (!this.mouseLook && Math.floor(now / 3000) % 3 === 0) p.look = [0, 1];
+        }
+        if (blink) p.eyes = 'blink';
+        break;
+
+      // ---------- context fidgets (what you're doing on the PC) ----------
+      case 'mine': {
+        // Minecraft: mining with the diamond pickaxe
+        const strike = Math.floor(t / 260) % 2;
+        p.armR = strike ? 'up' : 'mid';
+        p.look = [1, 1];
+        p.eyes = 'focus';
+        p.forceHand = 'diamond_pickaxe';
+        props.push((b) => b.rect(32, 25, 4, 2, '#8B5A2B'));
+        break;
+      }
+
+      case 'hack': {
+        // coding: types in the air like a movie hacker
+        const f = Math.floor(now / 90) % 2;
+        p.eyes = 'focus';
+        p.armL = 'type';
+        p.armR = 'type';
+        p.armLDy = f ? -1 : 0;
+        p.armRDy = f ? 0 : -1;
+        break;
+      }
+
+      case 'gamepad': {
+        // games: button mashing, cheers now and then
+        const cheer = t % 2200 > 1800;
+        p.armL = cheer ? 'up' : 'mid';
+        p.armR = cheer ? 'up' : 'mid';
+        p.armRDy = cheer ? 0 : Math.floor(now / 80) % 2;
+        p.eyes = cheer ? 'happy' : 'focus';
+        p.look = [0, -1];
+        p.dy = cheer ? -1 : 0;
+        p.forceHand = 'controller';
+        break;
+      }
+
+      case 'watch':
+        // videos: sits down with popcorn
+        p.legH = 2;
+        p.squash = 1;
+        p.look = [-1, -1];
+        p.armR = t % 1500 < 300 ? 'up' : 'mid';
+        p.eyes = blink ? 'blink' : 'open';
+        p.forceHand = 'popcorn';
+        break;
+
+      case 'itemget':
+        // "item get!": holds the new item up high
+        p.armL = 'up';
+        p.armR = 'up';
+        p.eyes = 'happy';
+        p.dy = t < 200 ? -1 : 0;
+        p.handsFull = true;
+        props.push((b, g) => {
+          const it = ITEMS[this.itemGet];
+          if (!it) return;
+          const { w, h } = itemSize(it);
+          b.sprite(it.rows || it.frames[0], 20 - Math.floor(w / 2), Math.max(0, g.top - h - 2), it.colors);
+          if (Math.floor(t / 120) % 2) {
+            for (const [x, y] of [[20 - w / 2 - 2, -3], [20 + w / 2 + 1, -3], [20, -h - 4], [20 - w / 2 - 1, -h], [20 + w / 2, -h]]) {
+              b.px(x, Math.max(0, g.top + y), C.yellow, 'fx');
+            }
+          }
+        });
+        break;
+
+      case 'notice': {
+        // a window just appeared: looks at it, hops, points
+        const [dx] = this.noticeDir || [0, 0];
+        p.eyes = 'wide';
+        p.look = this.noticeDir || [0, 0];
+        p.dy = t < 180 ? -2 : 0;
+        p.armR = dx > 0 ? 'mid' : 'down';
+        p.armL = dx < 0 ? 'mid' : 'down';
+        if (t < 550) props.push((b, g) => b.sprite(BANG, 19, g.top - 9, { Y: C.yellow }));
+        break;
+      }
+
+      case 'purr':
+        // being petted
+        p.eyes = 'happy';
+        p.squash = Math.floor(t / 220) % 2;
+        p.ox = Math.round(Math.sin(t / 120) * 0.6);
+        break;
+
+      case 'hop':
+      case 'ride': {
+        // jumping onto / off a window, or riding it while you move it
+        const sw = Math.round(Math.sin(now / 110));
+        p.eyes = st === 'hop' ? 'happy' : 'wide';
+        p.legH = 4;
+        p.legSpread = [-1, sw, sw, 1];
+        p.armL = 'up';
+        p.armR = 'up';
+        break;
+      }
+
+      case 'walk': {
+        const f = Math.floor(now / 130) % 4;
+        p.legLift = walkLegs(130);
+        p.squash = f % 2 ? 0 : 1;
+        p.look = [this.walk?.dir || 0, 0];
+        p.armLDy = f === 1 ? -1 : 0;
+        p.armRDy = f === 3 ? -1 : 0;
+        if (blink) p.eyes = 'blink';
+        break;
+      }
+
+      case 'sleep':
+        p.eyes = 'closed';
+        p.squash = 1 + (Math.floor(now / 1600) % 2);
+        p.legH = 2;
+        break;
+
+      // ---------- thinking (3 variants) ----------
+      case 'thinking':
+        p.look = [Math.floor(now / 1400) % 2 ? 1 : -1, -1];
+        p.armR = 'mid';
+        p.squash = Math.floor(now / 700) % 2;
+        if (blink) p.eyes = 'blink';
+        props.push((b) => drawThoughtDots(b, 28, 11, 1 + (Math.floor(now / 350) % 3)));
+        break;
+
+      case 'think-pace': {
+        // paces back and forth, hands behind his back
+        const cyc = (now / 2600) % 1;
+        const pos = cyc < 0.5 ? cyc * 2 : 2 - cyc * 2;
+        p.ox = Math.round(-3 + pos * 6);
+        p.legLift = walkLegs(140);
+        p.look = [cyc < 0.5 ? 1 : -1, -1];
+        p.armL = 'none';
+        p.armR = 'none';
+        if (blink) p.eyes = 'blink';
+        props.push((b) => drawThoughtDots(b, 28 + p.ox, 11, 1 + (Math.floor(now / 350) % 3)));
+        break;
+      }
+
+      case 'think-chin':
+        // scratches his chin, a "?" pops now and then
+        p.armR = 'mid';
+        p.armRDy = Math.floor(now / 220) % 2;
+        p.look = [-1, -1];
+        p.squash = Math.floor(now / 900) % 2;
+        if (blink) p.eyes = 'blink';
+        if (Math.floor(now / 1600) % 2) props.push((b, g) => b.sprite(QUESTION, 23, g.top - 8, { Y: C.yellow }));
+        break;
+
+      case 'idea':
+        // lightbulb moment at the end of a thought
+        p.eyes = 'wide';
+        p.armR = 'up';
+        p.dy = t < 160 ? -1 : 0;
+        props.push((b, g) => {
+          b.sprite(BULB, 18, g.top - 9, BULB_C);
+          if (Math.floor(t / 110) % 2) {
+            for (const [x, y] of [[15, -8], [24, -8], [20, -11], [14, -5], [25, -5]]) b.px(x, g.top + y, C.yellow, 'fx');
+          }
+        });
+        break;
+
+      // ---------- working (one animation per kind of tool) ----------
+      case 'working':
+      case 'portal-code': {
+        const f = Math.floor(now / 110) % 2;
+        p.eyes = 'focus';
+        p.legH = 2;
+        p.armL = 'type';
+        p.armR = 'type';
+        p.armLDy = f ? -1 : 0;
+        p.armRDy = f ? 0 : -1;
+        props.push((b, g) => b.sprite(LAPTOP, 13, g.bottom - 3, LAPTOP_C));
+        break;
+      }
+
+      case 'work-terminal': {
+        // shell commands: types on a little green CRT
+        const f = Math.floor(now / 100) % 2;
+        p.eyes = 'focus';
+        p.look = [1, 0];
+        p.armL = 'type';
+        p.armR = 'type';
+        p.armLDy = f ? -1 : 0;
+        p.armRDy = f ? 0 : -1;
+        props.push((b) => drawCRT(b, 31, 17, now));
+        break;
+      }
+
+      case 'work-search': {
+        // reading / searching files: magnifying glass sweeping
+        const sw = Math.sin(now / 380);
+        p.eyes = 'wide';
+        p.look = [Math.round(sw), 0];
+        p.armR = 'mid';
+        props.push((b, g) => {
+          const lx = Math.round(17 + sw * 7);
+          const ly = g.top + 1;
+          b.sprite(LENS, lx, ly, { w: '#C9D3DD' });
+          b.px(lx + 2, ly + 2, '#FFFFFF', 'fx');
+          for (let i = 6; i < 9; i++) b.px(lx + i, ly + i, '#8A5A3C');
+        });
+        break;
+      }
+
+      case 'work-write': {
+        // editing files: giant pencil scribbling on a sheet
+        const prog = Math.floor(t / 110) % 24;
+        p.eyes = 'focus';
+        p.look = [1, 1];
+        p.armR = 'mid';
+        props.push((b) => {
+          b.rect(30, 22, 10, 5, '#F7F1E1');
+          for (let r = 0; r < 3; r++) {
+            const n = Math.max(0, Math.min(8, prog - r * 8));
+            for (let i = 0; i < n; i += 2) b.px(31 + i, 23 + r, '#7A6F66');
+          }
+          const line = Math.min(2, Math.floor(prog / 8));
+          const tipX = 31 + Math.min(7, prog - line * 8);
+          b.sprite(PENCIL, tipX, 23 + line - 7 - (Math.floor(now / 90) % 2), PENCIL_C);
+        });
+        break;
+      }
+
+      case 'work-web':
+        // web: satellite dish on his head, waves going out
+        p.look = [0, -1];
+        p.armL = 'mid';
+        p.armR = 'mid';
+        if (blink) p.eyes = 'blink';
+        props.push((b, g) => {
+          b.sprite(ANTENNA, 17, g.top - 6, ANTENNA_C);
+          drawWaves(b, 20, g.top - 6, now);
+        });
+        break;
+
+      case 'work-clones': {
+        // sub-agents: two mini Clawds working for him
+        p.look = [Math.floor(now / 900) % 2 ? 1 : -1, 0];
+        p.armL = 'mid';
+        p.armR = 'mid';
+        p.eyes = blink ? 'blink' : 'happy';
+        props.push((b) => {
+          const h1 = Math.floor(now / 160) % 2;
+          b.sprite(MINI, 0, 22 - h1, MINI_C);
+          b.sprite(MINI, 28, 22 - (1 - h1), MINI_C);
+          if (t < 260) for (const x of [5, 33]) b.sprite(STAR, x - 2, 18, { S: C.yellow }, 'fx');
+        });
+        break;
+      }
+
+      case 'work-todo': {
+        // todo list: ticking boxes on a clipboard
+        p.look = [-1, 1];
+        p.armL = 'mid';
+        if (blink) p.eyes = 'blink';
+        const done = Math.floor(t / 650) % 5;
+        props.push((b, g) => {
+          const y = g.top + 3;
+          b.sprite(CLIPBOARD, 0, y, CLIPBOARD_C);
+          for (let k = 0; k < 3; k++) {
+            b.px(2, y + 3 + 2 * k, k < done ? C.green : '#B9AE9A');
+            b.rect(4, y + 3 + 2 * k, 2, 1, '#B9AE9A');
+          }
+        });
+        break;
+      }
+
+      case 'talking':
+        p.dy = Math.floor(now / 170) % 2 ? -1 : 0;
+        p.armR = Math.floor(now / 340) % 2 ? 'mid' : 'down';
+        p.look = this.mouseLook || [0, 0];
+        if (blink) p.eyes = 'blink';
+        break;
+
+      case 'waiting': {
+        const hop = Math.floor(now / 1200) % 2 === 0 && now % 1200 < 220;
+        p.dy = hop ? -2 : 0;
+        p.eyes = 'wide';
+        p.armR = Math.floor(now / 260) % 2 ? 'up' : 'mid';
+        props.push((b, g) => b.sprite(BANG, 19, g.top - 9 + (Math.floor(now / 300) % 2), { Y: C.yellow }));
+        break;
+      }
+
+      // ---------- idle fidgets ----------
+      case 'stretch':
+        if (t < 1300) {
+          p.armL = 'up';
+          p.armR = 'up';
+          p.armLDy = -1;
+          p.armRDy = -1;
+          p.squash = t < 300 ? 0 : -1;
+          p.eyes = 'closed';
+        } else if (t < 2500) {
+          p.mouth = 'yawn';
+          p.eyes = 'closed';
+          p.armL = 'mid';
+          p.armR = 'mid';
+        } else {
+          p.ox = Math.floor(t / 80) % 2 ? 1 : -1;
+          p.eyes = 'blink';
+        }
+        break;
+
+      case 'dance': {
+        const beat = Math.floor(t / 250);
+        p.ox = [0, -1, 0, 1][beat % 4];
+        p.dy = beat % 2 ? -1 : 0;
+        p.armL = beat % 2 ? 'up' : 'mid';
+        p.armR = beat % 2 ? 'mid' : 'up';
+        p.legLift = beat % 2 ? [1, 0, 0, 1] : [0, 1, 1, 0];
+        p.eyes = 'happy';
+        break;
+      }
+
+      case 'juggle':
+        p.look = [0, -1];
+        p.armL = Math.floor(t / 200) % 2 ? 'up' : 'mid';
+        p.armR = Math.floor(t / 200) % 2 ? 'mid' : 'up';
+        props.push((b, g) => {
+          const cols = [C.yellow, C.blue, C.pink];
+          for (let i = 0; i < 3; i++) {
+            const ph = now / 300 + (i * 2 * Math.PI) / 3;
+            b.rect(19 + Math.round(9 * Math.cos(ph)), g.top - 2 - Math.round(8 * Math.abs(Math.sin(ph))), 2, 2, cols[i]);
+          }
+        });
+        break;
+
+      case 'coffee': {
+        const sip = Math.floor(t / 1700) % 2 === 1 && t % 1700 < 900;
+        p.armR = sip ? 'up' : 'mid';
+        p.eyes = sip ? 'happy' : blink ? 'blink' : 'open';
+        p.look = [sip ? 1 : 0, 0];
+        props.push((b, g) => b.sprite(MUG, 30, g.top + (sip ? 0 : 2), MUG_C));
+        break;
+      }
+
+      case 'book':
+        p.eyes = blink ? 'blink' : 'focus';
+        p.look = [Math.floor(t / 700) % 2 ? 1 : -1, 1];
+        p.armL = 'type';
+        p.armR = 'type';
+        props.push((b, g) => {
+          b.sprite(BOOK, 14, g.top + 7, BOOK_C);
+          const fl = t % 2400;
+          if (fl < 300) b.rect(24 - Math.round((fl / 300) * 9), g.top + 7, 1, 5, '#FFFFFF'); // page flip
+        });
+        break;
+
+      case 'sneeze':
+        if (t < 1200) {
+          // ah... ah...
+          p.squash = Math.floor(t / 300) % 2 ? -1 : 0;
+          p.eyes = 'blink';
+          p.look = [0, -1];
+        } else if (t < 1500) {
+          // ATCHOUM
+          p.ox = -2;
+          p.dy = 1;
+          p.eyes = 'closed';
+          p.mouth = 'o';
+          p.armL = 'up';
+          p.armR = 'up';
+        } else {
+          p.eyes = blink ? 'blink' : 'open';
+          p.ox = t < 1900 && Math.floor(t / 90) % 2 ? 1 : 0;
+        }
+        break;
+
+      case 'trip':
+        if (t < 700) {
+          p.legLift = walkLegs(110);
+          p.ox = Math.round((t / 700) * 2) - 1;
+          if (blink) p.eyes = 'blink';
+        } else if (t < 900) {
+          p.eyes = 'wide';
+          p.ox = 2;
+          p.dy = 1;
+          p.armL = 'up';
+          p.armR = 'up';
+        } else if (t < 2300) {
+          // face-plant
+          p.ox = 2;
+          p.squash = 3;
+          p.legH = 1;
+          p.eyes = 'x';
+        } else if (t < 4000) {
+          p.ox = 1;
+          p.squash = 1;
+          p.legH = 2;
+          p.eyes = Math.floor(t / 400) % 2 ? 'x' : 'blink';
+          props.push((b, g) => dizzyStars(b, g, 1));
+        } else {
+          p.ox = Math.floor(t / 80) % 2;
+          p.eyes = 'open';
+        }
+        break;
+
+      case 'fly': {
+        // a fly buzzes around his head; he tries to swat it
+        let fx = 20 + 11 * Math.sin(now / 420) * Math.cos(now / 1300);
+        let fy = 8 + 4 * Math.sin(now / 260);
+        if (t < 3600) {
+          p.look = [Math.sign(Math.round(fx - 20)), fy < 10 ? -1 : 0];
+        } else if (t < 4200) {
+          p.armL = 'up';
+          p.armR = 'up';
+          p.eyes = 'focus';
+          fy -= (t - 3600) / 25;
+          fx += (t - 3600) / 40;
+        } else {
+          p.eyes = 'happy';
+          fy = -10;
+        }
+        props.push((b) => {
+          b.px(fx, fy, '#222222', 'fx');
+          if (Math.floor(now / 40) % 2) {
+            b.px(fx - 1, fy - 1, '#C9D3DD', 'fx');
+            b.px(fx + 1, fy - 1, '#C9D3DD', 'fx');
+          } else b.px(fx, fy - 1, '#C9D3DD', 'fx');
+        });
+        break;
+      }
+
+      case 'phone':
+        p.armR = 'mid';
+        p.look = [1, 1];
+        p.eyes = t % 2000 > 1650 ? 'happy' : blink ? 'blink' : 'focus';
+        props.push((b, g) => b.sprite(PHONE, 30, g.top + 3, { k: '#2A2F36', s: Math.floor(now / 250) % 2 ? '#9FD0FF' : '#7FB8F0' }));
+        break;
+
+      // ---------- portal stunt (the flight itself happens on the stage overlay) ----------
+      case 'portal-ready':
+        Object.assign(p, { squash: 1, eyes: 'wide', look: [this.portal?.side || 1, 0], armL: 'mid', armR: 'mid' });
+        break;
+
+      case 'dizzy':
+        p.squash = 1;
+        p.eyes = t < 900 ? 'x' : 'blink';
+        p.ox = Math.round(Math.sin(t / 150));
+        props.push((b, g) => dizzyStars(b, g, p.ox));
+        break;
+
+      // ---------- tools & reactions ----------
+      case 'folder': {
+        p.armL = 'up';
+        p.look = [-1, -1];
+        p.dy = Math.floor(now / 400) % 2 ? -1 : 0;
+        props.push((b, g) => b.sprite(FOLDER, 0, g.top - 7, FOLDER_C));
+        break;
+      }
+
+      case 'gear': {
+        const f = Math.floor(now / 200) % 2;
+        p.look = [0, -1];
+        p.armL = f ? 'up' : 'mid';
+        p.armR = f ? 'mid' : 'up';
+        props.push((b) => drawGear(b, 20, 6, now / 260, 5));
+        break;
+      }
+
+      case 'brain': {
+        p.look = [0, -1];
+        p.squash = Math.floor(now / 800) % 2;
+        const bob = Math.round(Math.sin(now / 300));
+        props.push((b) => b.sprite(BRAIN, 15, 2 + bob, BRAIN_C));
+        break;
+      }
+
+      case 'menu':
+        p.look = [0, -1];
+        p.armL = 'mid';
+        p.armR = 'mid';
+        if (blink) p.eyes = 'blink';
+        break;
+
+      case 'drag': {
+        const sw = Math.round(Math.sin(now / 110));
+        p.ox = sw;
+        p.eyes = 'wide';
+        p.legH = 4;
+        p.legSpread = [-1, sw, sw, 1];
+        p.armL = 'up';
+        p.armR = 'up';
+        if (this.nausea >= 3) {
+          // being shaken: going green, queasy mouth
+          p.eyes = this.nausea >= 7 ? 'x' : Math.floor(now / 200) % 2 ? 'closed' : 'wide';
+          p.mouth = 'wavy';
+          p.sick = this.nausea >= 5;
+          p.armL = 'down';
+          p.armR = 'mid';
+        }
+        break;
+      }
+
+      case 'woozy': {
+        // put down after a shake: sways, green at first, stars spinning around his head
+        const sickFor = Math.min(t, 600 + (this.reaction ? this.reaction.until - this.reaction.start : 2000) * 0.4);
+        p.sick = t < sickFor;
+        p.mouth = t < sickFor ? 'wavy' : null;
+        p.eyes = Math.floor(t / 350) % 2 ? 'x' : 'closed';
+        p.ox = Math.round(Math.sin(t / 160) * 1.4);
+        p.squash = 1;
+        p.legLift = Math.floor(t / 300) % 2 ? [1, 0, 0, 0] : [0, 0, 0, 1];
+        props.push((b, g) => dizzyStars(b, g, p.ox));
+        break;
+      }
+
+      case 'happy': {
+        const k = Math.min(1, t / 650);
+        p.dy = -Math.round(5 * Math.sin(Math.PI * k));
+        p.eyes = 'happy';
+        p.armL = 'up';
+        p.armR = 'up';
+        break;
+      }
+
+      case 'launch': {
+        // little hops while holding up the play sign
+        p.dy = -Math.round(2 * Math.abs(Math.sin((Math.PI * t) / 450)));
+        p.eyes = 'happy';
+        p.armL = 'up';
+        p.armR = 'up';
+        props.push((b) => b.sprite(PLAY_SIGN, 15, 2 + p.dy, { W: C.white, O: C.body }));
+        break;
+      }
+
+      case 'error':
+        p.eyes = 'x';
+        p.ox = t < 600 ? (Math.floor(t / 60) % 2 ? 1 : -1) : 0;
+        p.squash = 1;
+        break;
+
+      case 'startle':
+        p.eyes = 'wide';
+        p.dy = t < 300 ? -2 : 0;
+        p.armL = 'up';
+        p.armR = 'up';
+        props.push((b, g) => b.sprite(BANG, 19, g.top - 9, { Y: C.yellow }));
+        break;
+
+      case 'hello':
+        p.eyes = blink ? 'blink' : 'happy';
+        p.armR = Math.floor(t / 220) % 2 ? 'up' : 'mid';
+        break;
+
+      case 'bye':
+        p.eyes = 'happy';
+        p.armL = Math.floor(t / 150) % 2 ? 'up' : 'mid';
+        p.squash = Math.min(3, Math.floor(t / 150));
+        break;
+    }
+    if (HANDS_FULL.has(st)) p.handsFull = true; // that pose already holds something
+    return { p, props };
+  }
+
+  render(now) {
+    const b = this.buf;
+    b.clear();
+    if (this.hidden) {
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      return;
+    }
+    const { p, props } = this.pose(this.stateName, now);
+    const g = drawClawd(b, p);
+    drawOutfit(b, g, p, this.outfit, now);
+    for (const fn of props) fn(b, g);
+    for (const q of this.particles) {
+      const a = q.life;
+      if (q.kind === 'z') b.sprite(Z_GLYPH, q.x, q.y, { z: C.blue }, 'fx');
+      else if (q.kind === 'code') b.rect(q.x, q.y, q.len, 1, q.color, 'fx');
+      else if (q.kind === 'smoke') b.rect(q.x, q.y, 2, 2, a > 350 ? '#9A9A9A' : '#C4C4C4', 'fx');
+      else if (q.kind === 'note') b.sprite(NOTE, q.x, q.y, { n: q.color }, 'fx');
+      else if (q.kind === 'heart') b.sprite(['r.r', 'rrr', '.r.'], q.x, q.y, { r: q.color }, 'fx');
+      else if (q.kind === 'block') b.rect(q.x, q.y, 2, 2, q.color, 'fx');
+      else b.px(q.x, q.y, q.color, 'fx');
+    }
+    b.render(this.ctx, this.scale);
+  }
+
+  loop(now) {
+    const dt = Math.min(100, now - this.lastFrame);
+    this.lastFrame = now;
+    this.update(now, dt);
+    if (now - this.lastRender > 33) {
+      this.lastRender = now;
+      this.render(now);
+    }
+    requestAnimationFrame((t) => this.loop(t));
+  }
+}
+
+const STAR_COLORS = [C.yellow, C.white, C.body];
+const HANDS_FULL = new Set(['coffee', 'phone', 'book', 'juggle', 'working', 'portal-code', 'work-terminal', 'work-search', 'work-write', 'work-clones', 'launch']);
+
+</script>
+<script>/* tools/gallery.js */
+// Gallery of every animation and accessory, used by tools/build-preview.mjs.
+window.api = { moveBy: async () => ({ clamped: false }) };
+
+const SCALE = 4;
+const SECTIONS = [
+  ['Au repos', [
+    ['idle', 'Tranquille'], ['walk', 'Se balade'], ['sleep', 'Dort (AFK)'], ['stretch', 'S’étire, bâille'],
+    ['dance', 'Danse'], ['juggle', 'Jongle'], ['coffee', 'Pause café'], ['book', 'Lit un livre'],
+    ['sneeze', 'Éternue'], ['trip', 'Trébuche'], ['fly', 'Chasse la mouche'], ['phone', 'Téléphone'], ['purr', 'Caresse'],
+  ]],
+  ['Selon l’appli que tu utilises', [
+    ['mine', 'Minecraft : mine'], ['hack', 'Code : tape'], ['gamepad', 'Jeux : manette'], ['watch', 'Vidéo : popcorn'],
+  ]],
+  ['Réfléchit', [['thinking', 'Bulles'], ['think-pace', 'Fait les cent pas'], ['think-chin', 'Se gratte le menton'], ['idea', 'Idée !']]],
+  ['Travaille (selon l’outil de Claude)', [
+    ['working', 'Ordi portable'], ['work-terminal', 'Commande'], ['work-search', 'Lit / cherche'], ['work-write', 'Modifie un fichier'],
+    ['work-web', 'Web'], ['work-clones', 'Sous-agents'], ['work-todo', 'Liste de tâches'], ['talking', 'Parle'], ['waiting', 'Demande la permission'],
+  ]],
+  ['Réactions & outils', [
+    ['happy', 'Content'], ['error', 'Erreur'], ['dizzy', 'Étourdi'], ['startle', 'Surpris'], ['notice', 'Une fenêtre apparaît'], ['hello', 'Coucou'], ['itemget', 'Nouvel objet !'],
+    ['launch', 'Bouton play'], ['folder', 'Dossier'], ['gear', 'Réglages'], ['brain', 'Cerveau'], ['drag', 'Attrapé'], ['drag-sick', 'Secoué : nausée'], ['woozy', 'Reposé : tête qui tourne'], ['hop', 'Saute sur une fenêtre'],
+    ['portal-code', 'Portail : code'], ['portal-ready', 'Portail : prêt'],
+  ]],
+];
+const LOOP = { woozy: 3200, notice: 900, idea: 700, happy: 1100, error: 1500, dizzy: 1800, launch: 1300, itemget: 2400, startle: 700, hello: 1600 };
+
+function cell(parent, label) {
+  const d = document.createElement('div');
+  d.className = 'cell';
+  const c = document.createElement('canvas');
+  const l = document.createElement('span');
+  l.textContent = label;
+  d.append(c, l);
+  parent.append(d);
+  return c;
+}
+
+function makePet(canvas, state, extra = {}) {
+  const p = new Pet(canvas);
+  p.setScale(SCALE);
+  p.wander = false;
+  p.fidgets = false;
+  p.afkMs = Infinity;
+  Object.assign(p, extra);
+  if (state.startsWith('portal')) p.portal = { state, side: 1 };
+  p.currentState = (now) => {
+    const L = FIDGETS[state] || CONTEXT_FIDGETS[state] || LOOP[state];
+    if (L && now - p.stateStart > L) p.stateStart = now;
+    return state;
+  };
+  return p;
+}
+
+function section(title) {
+  const h = document.createElement('h2');
+  h.textContent = title;
+  const g = document.createElement('div');
+  g.className = 'grid';
+  document.body.append(h, g);
+  return g;
+}
+
+for (const [title, states] of SECTIONS) {
+  const g = section(title);
+  for (const [s, label] of states) {
+    const extra = s === 'itemget' ? { itemGet: 'diamond_pickaxe' } : s === 'notice' ? { noticeDir: [1, -1] } : s === 'drag-sick' ? { nausea: 6 } : {};
+    makePet(cell(g, label), s === 'drag-sick' ? 'drag' : s, extra);
+  }
+}
+
+// accessories, grouped by how you unlock them
+const groups = [
+  ['Accessoires : ce que tu fais sur ton PC', (it) => it.unlock.startsWith('app:')],
+  ['Accessoires : saisons, fêtes, nuit, cadeaux', (it) => !it.unlock.startsWith('app:')],
+];
+for (const [title, test] of groups) {
+  const g = section(title);
+  for (const [id, it] of Object.entries(ITEMS)) {
+    if (!test(it)) continue;
+    makePet(cell(g, `${it.name} — ${it.hint}`), 'idle', { outfit: { [it.slot]: id } });
+  }
+}
+
+// portals
+const pg = section('Portails');
+for (const [color, deg, label] of [['blue', -90, 'Bleu, au sol'], ['orange', 0, 'Orange, mur'], ['orange', -45, 'Orange, rampe'], ['orange', 90, 'Orange, plafond']]) {
+  const c = cell(pg, label);
+  const n = 40;
+  c.width = c.height = n * SCALE;
+  const b = new PixelBuffer(n, n);
+  const draw = (t) => {
+    b.clear();
+    drawPortal(b, n / 2 - 0.5, n / 2 - 0.5, (deg * Math.PI) / 180, 13, 3.4, t, PORTAL_PAL[color]);
+    b.render(c.getContext('2d'), SCALE);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+}
+
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+node_modules/
+clawd.config.json
+Launcher.bat
+.claude/
+*.log
